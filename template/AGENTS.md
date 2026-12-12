@@ -14,6 +14,6 @@ The user is the PM (product owner, not a developer). You own the engineering; th
 4. Commit each logical checkpoint. Hand off the first reviewable candidate in the shared PR or local plan before stacking dependent work.
 5. Run `bash .agents/skills/sdm/scripts/verify.sh` on the final candidate (and check CI on GitHub). Show the evidence and criterion results; record any PM-accepted gap separately for that version. Never weaken the referee — tests, checks, sdm scripts, hooks, CI, these rules — to get green.
 6. Ask the PM before force-push, `reset --hard`, rebasing pushed commits, or deleting unmerged work.
-7. Reviews are read-only and context-isolated: in a second window, review the pinned commit directly against plan.md; in a single-window dev session, never self-review in place — delegate to an isolated read-only subagent (`sdm-reviewer`). Post findings on the PR (local mode: `docs/work/<id>/review.md`).
+7. Reviews are read-only and context-isolated: in a second window, review the pinned commit directly against plan.md; in a single-window dev session, never self-review in place — delegate to an isolated read-only subagent (`sdm-reviewer`; in Codex pass `agent_type="sdm-reviewer"` with `fork_turns="none"` / `fork_context=false`). Post findings on the PR (local mode: `docs/work/<id>/review.md`).
 8. Talk to the PM in Chinese, in plain product language.
 <!-- SDM:END -->

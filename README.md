@@ -26,7 +26,7 @@
 3. **锁住主分支**：本地 `pre-commit` / `pre-push` hooks 默认阻止直接在 `main` 上提交或推送；配合自带的 GitHub Actions 工作流和分支保护规则，可以在远端做硬约束。
 4. **基于证据交差（防绕过检查）**：合并前运行 `verify.sh`，自动识别并执行项目已有的 `test` / `lint` / `build`（支持 Makefile、Shell、Node、Python、Rust、Go、Swift），同时扫描当前分支 diff——如果出现删除测试、新增 `skip`/`only`、新增 lint 屏蔽注释、修改规则脚本或单次改动过大，都会在验证证据中显式标出。
 5. **隔离交叉评审（单窗口与双窗口通用）**：
-   - **单 TUI 窗口**：在当前窗口直接输入 `评审`，主会话自动拉起独立上下文的只读子代理（`sdm-reviewer`，也可通过 `/subagents` 配置不同模型）做盲审；手动验收时由后台预览服务或窗口内临时命令（`!<命令>` / `$`）配合试跑，一个窗口即可跑完全流程。
+   - **单 TUI 窗口**：在 Codex、Claude Code 或 Copilot CLI 当前窗口直接输入 `评审`，主会话自动拉起独立上下文的只读子代理（`sdm-reviewer`，也可按工具配置不同模型）做盲审；手动验收时由后台预览服务或窗口内临时命令（`!<命令>`）配合试跑，一个窗口即可跑完全流程。
    - **双终端窗口**：在同一项目目录开第二个终端输入 `评审`（例如 Claude Code 开发、Codex 评审），只通过 Git 对象读取固定 commit SHA 并对照 `plan.md` 检查，不切分支、不改工作区。
 
 > Design principle: Build a delivery control plane around the coding agent, not another coding methodology inside it. Persist state in Git, align agent-context lifetime with branch/PR lifetime, enforce deterministic boundaries with tools, and otherwise stay out of the model's way.
@@ -40,7 +40,7 @@ git clone https://github.com/cchen7/sdm-kit.git ~/sdm-kit
 bash ~/sdm-kit/install.sh ~/code/my-app
 ```
 
-已有项目的 `AGENTS.md`、`CLAUDE.md`、已有自定义 agent 和 CI 不会被覆盖，安装器只会补入 SDM 规则段落、技能入口（`.agents/skills/sdm` 与 `.claude/skills/sdm`）及独立评审子代理（`.claude/agents/sdm-reviewer.md`）。后续升级可在目标项目根目录执行 `bash ~/sdm-kit/install.sh . --update`。
+已有项目的 `AGENTS.md`、`CLAUDE.md`、已有自定义 agent 和 CI 不会被覆盖，安装器只会补入 SDM 规则段落、技能入口（`.agents/skills/sdm` 与 `.claude/skills/sdm`）及跨工具独立评审子代理（`.claude/agents/sdm-reviewer.md` 供 Claude Code / Copilot CLI 使用，`.codex/agents/sdm-reviewer.toml` 供 Codex CLI 使用）。后续升级可在目标项目根目录执行 `bash ~/sdm-kit/install.sh . --update`。
 
 ## 日常使用
 

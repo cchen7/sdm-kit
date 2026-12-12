@@ -141,13 +141,20 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual((self.root / ".claude/skills/sdm").resolve(), self.root / SKILL)
         self.assertEqual((self.root / ".claude/agents/sdm-reviewer.md").resolve(),
                          self.root / SKILL / "agents/sdm-reviewer.md")
+        self.assertEqual((self.root / ".codex/agents/sdm-reviewer.toml").resolve(),
+                         self.root / SKILL / "agents/sdm-reviewer.toml")
         custom_agent = self.write(".claude/agents/helper.md", "---\nname: helper\ndescription: project agent\n---\n")
+        custom_codex = self.write(".codex/agents/helper.toml",
+                                  'name = "helper"\ndescription = "project agent"\ndeveloper_instructions = "help"\n')
         skill = self.root / SKILL / "SKILL.md"
         skill.write_text("old installed skill\n")
         reviewer = self.root / SKILL / "agents/sdm-reviewer.md"
         reviewer.write_text("old reviewer prompt\n")
-        # Simulate upgrading an older installation that had no reviewer symlink yet and stale AGENTS.md rules.
+        codex_reviewer = self.root / SKILL / "agents/sdm-reviewer.toml"
+        codex_reviewer.write_text("old codex reviewer\n")
+        # Simulate upgrading an older installation that had no reviewer symlinks yet and stale AGENTS.md rules.
         (self.root / ".claude/agents/sdm-reviewer.md").unlink()
+        (self.root / ".codex/agents/sdm-reviewer.toml").unlink()
         (self.root / "AGENTS.md").write_text("Project-owned instructions.\n\n<!-- SDM:BEGIN -->\nold rules\n<!-- SDM:END -->\n")
         ci = self.root / ".github/workflows/sdm-verify.yml"
         ci.write_text("# project-owned workflow\n")
@@ -155,13 +162,17 @@ class DeliveryTests(unittest.TestCase):
             self.install("--update")
         self.assertEqual(skill.read_bytes(), (KIT / SKILL / "SKILL.md").read_bytes())
         self.assertEqual(reviewer.read_bytes(), (KIT / SKILL / "agents/sdm-reviewer.md").read_bytes())
+        self.assertEqual(codex_reviewer.read_bytes(), (KIT / SKILL / "agents/sdm-reviewer.toml").read_bytes())
         self.assertEqual((self.root / ".claude/agents/sdm-reviewer.md").resolve(), reviewer)
+        self.assertEqual((self.root / ".codex/agents/sdm-reviewer.toml").resolve(), codex_reviewer)
         self.assertEqual(custom_agent.read_text(), "---\nname: helper\ndescription: project agent\n---\n")
+        self.assertIn('name = "helper"', custom_codex.read_text())
         self.assertEqual(ci.read_text(), "# project-owned workflow\n")
         instructions = (self.root / "AGENTS.md").read_text()
         self.assertTrue(instructions.startswith("Project-owned instructions.\n"))
         self.assertEqual(instructions.count("<!-- SDM:BEGIN"), 1)
         self.assertIn("sdm-reviewer", instructions)
+        self.assertIn('fork_turns="none"', instructions)
         self.assertIn("/clear", instructions)
         self.assertEqual(self.cmd("git", "diff", "--cached", "--name-only"), "")
 
@@ -179,18 +190,33 @@ class DeliveryTests(unittest.TestCase):
             self.assertTrue((target / ".claude/skills/sdm").is_symlink())
             self.assertEqual((target / ".claude/agents/sdm-reviewer.md").resolve(),
                              target / SKILL / "agents/sdm-reviewer.md")
+            self.assertEqual((target / ".codex/agents/sdm-reviewer.toml").resolve(),
+                             target / SKILL / "agents/sdm-reviewer.toml")
+            preflight = subprocess.run(("bash", str(SKILL / "scripts/preflight.sh")), cwd=target, env=self.env,
+                                       text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertIn("no product code yet", preflight.stdout)
 
-        # Refuse to clobber a project-owned regular file at .claude/agents/sdm-reviewer.md.
-        with tempfile.TemporaryDirectory() as custom_dir:
-            target = Path(custom_dir).resolve()
-            subprocess.run(("git", "init", "-q", "-b", "main"), cwd=target, env=self.env, check=True)
-            conflict = target / ".claude/agents/sdm-reviewer.md"
-            conflict.parent.mkdir(parents=True)
-            conflict.write_text("project-owned reviewer\n")
-            failed = self.cmd("bash", str(KIT / "install.sh"), str(target), env=no_gpg, ok=False)
-            self.assertIn(".claude/agents/sdm-reviewer.md already exists", failed)
-            self.assertEqual(conflict.read_text(), "project-owned reviewer\n")
-            self.assertFalse(conflict.is_symlink())
+        # Refuse to clobber project-owned regular files at either reviewer path.
+        for rel in (".claude/agents/sdm-reviewer.md", ".codex/agents/sdm-reviewer.toml"):
+            with tempfile.TemporaryDirectory() as custom_dir:
+                target = Path(custom_dir).resolve()
+                subprocess.run(("git", "init", "-q", "-b", "main"), cwd=target, env=self.env, check=True)
+                conflict = target / rel
+                conflict.parent.mkdir(parents=True)
+                conflict.write_text("project-owned reviewer\n")
+                failed = self.cmd("bash", str(KIT / "install.sh"), str(target), env=no_gpg, ok=False)
+                self.assertIn(f"{rel} already exists", failed)
+                self.assertEqual(conflict.read_text(), "project-owned reviewer\n")
+                self.assertFalse(conflict.is_symlink())
+
+    @unittest.skipUnless(shutil.which("codex"), "Codex CLI not installed")
+    def test_codex_discovers_installed_reviewer_role(self):
+        with tempfile.TemporaryDirectory() as codex_home:
+            home = Path(codex_home).resolve()
+            (home / "config.toml").write_text(f'[projects."{self.root}"]\ntrust_level = "trusted"\n')
+            prompt_input = self.cmd("codex", "debug", "prompt-input", env=dict(CODEX_HOME=str(home)))
+            self.assertIn("sdm-reviewer:", prompt_input)
+            self.assertNotIn("Ignoring malformed agent role", prompt_input)
 
     def test_nested_swift_path_and_failure_propagation(self):
         # The stand-in validates the exact argv, including spaces and shell metacharacters.

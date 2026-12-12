@@ -13,7 +13,7 @@ hooks=$(git rev-parse --git-path hooks)
 for h in pre-commit pre-push; do
   same "$hooks/$h" "$SKILL/hooks/guard.sh" || { rc=1; warn "guard hook '$h' missing or modified → bash $SKILL/scripts/setup.sh"; }
 done
-[ -z "$(git ls-files | grep -vE '^(AGENTS\.md|CLAUDE\.md|\.gitignore|\.agents/|\.claude/|\.github/|docs/)' | head -n 1)" ] &&
+[ -z "$(git ls-files | grep -vE '^(AGENTS\.md|CLAUDE\.md|\.gitignore|\.agents/|\.claude/|\.codex/|\.github/|docs/)' | head -n 1)" ] &&
   warn "no product code yet → the first work item is chore/bootstrap (SKILL.md step 0)"
 re='^(feature|fix|chore|refactor|docs)/[a-z0-9][a-z0-9._-]*$'
 case $br in

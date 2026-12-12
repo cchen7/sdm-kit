@@ -139,18 +139,58 @@ class DeliveryTests(unittest.TestCase):
 
     def test_install_and_upgrade_preserve_consumer_settings(self):
         self.assertEqual((self.root / ".claude/skills/sdm").resolve(), self.root / SKILL)
+        self.assertEqual((self.root / ".claude/agents/sdm-reviewer.md").resolve(),
+                         self.root / SKILL / "agents/sdm-reviewer.md")
+        custom_agent = self.write(".claude/agents/helper.md", "---\nname: helper\ndescription: project agent\n---\n")
         skill = self.root / SKILL / "SKILL.md"
         skill.write_text("old installed skill\n")
+        reviewer = self.root / SKILL / "agents/sdm-reviewer.md"
+        reviewer.write_text("old reviewer prompt\n")
+        # Simulate upgrading an older installation that had no reviewer symlink yet and stale AGENTS.md rules.
+        (self.root / ".claude/agents/sdm-reviewer.md").unlink()
+        (self.root / "AGENTS.md").write_text("Project-owned instructions.\n\n<!-- SDM:BEGIN -->\nold rules\n<!-- SDM:END -->\n")
         ci = self.root / ".github/workflows/sdm-verify.yml"
         ci.write_text("# project-owned workflow\n")
         for _ in range(2):
             self.install("--update")
         self.assertEqual(skill.read_bytes(), (KIT / SKILL / "SKILL.md").read_bytes())
+        self.assertEqual(reviewer.read_bytes(), (KIT / SKILL / "agents/sdm-reviewer.md").read_bytes())
+        self.assertEqual((self.root / ".claude/agents/sdm-reviewer.md").resolve(), reviewer)
+        self.assertEqual(custom_agent.read_text(), "---\nname: helper\ndescription: project agent\n---\n")
         self.assertEqual(ci.read_text(), "# project-owned workflow\n")
         instructions = (self.root / "AGENTS.md").read_text()
         self.assertTrue(instructions.startswith("Project-owned instructions.\n"))
         self.assertEqual(instructions.count("<!-- SDM:BEGIN"), 1)
+        self.assertIn("sdm-reviewer", instructions)
+        self.assertIn("/clear", instructions)
         self.assertEqual(self.cmd("git", "diff", "--cached", "--name-only"), "")
+
+    def test_empty_repo_install_commits_all_links_and_protects_existing_reviewer(self):
+        no_gpg = dict(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="commit.gpgsign", GIT_CONFIG_VALUE_0="false")
+        with tempfile.TemporaryDirectory() as empty_dir:
+            target = Path(empty_dir).resolve() / "fresh-app"
+            out = self.cmd("bash", str(KIT / "install.sh"), str(target), env=no_gpg)
+            self.assertIn("first commit created on main", out)
+            self.assertEqual(
+                subprocess.run(("git", "status", "--porcelain"), cwd=target, env=self.env,
+                               text=True, check=True, stdout=subprocess.PIPE).stdout,
+                "",
+            )
+            self.assertTrue((target / ".claude/skills/sdm").is_symlink())
+            self.assertEqual((target / ".claude/agents/sdm-reviewer.md").resolve(),
+                             target / SKILL / "agents/sdm-reviewer.md")
+
+        # Refuse to clobber a project-owned regular file at .claude/agents/sdm-reviewer.md.
+        with tempfile.TemporaryDirectory() as custom_dir:
+            target = Path(custom_dir).resolve()
+            subprocess.run(("git", "init", "-q", "-b", "main"), cwd=target, env=self.env, check=True)
+            conflict = target / ".claude/agents/sdm-reviewer.md"
+            conflict.parent.mkdir(parents=True)
+            conflict.write_text("project-owned reviewer\n")
+            failed = self.cmd("bash", str(KIT / "install.sh"), str(target), env=no_gpg, ok=False)
+            self.assertIn(".claude/agents/sdm-reviewer.md already exists", failed)
+            self.assertEqual(conflict.read_text(), "project-owned reviewer\n")
+            self.assertFalse(conflict.is_symlink())
 
     def test_nested_swift_path_and_failure_propagation(self):
         # The stand-in validates the exact argv, including spaces and shell metacharacters.

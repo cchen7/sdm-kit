@@ -19,13 +19,20 @@
 - 不引入外部依赖，不修改用户全局配置，也不添加会在沙箱中引发锁冲突的仓库级客户端配置文件
 
 ## 验收标准 Acceptance
-- [ ] 全新空目录安装、已有项目安装及 `--update` 升级均正确建立/更新 `.agents/skills/sdm/agents/sdm-reviewer.md` 与 `.claude/agents/sdm-reviewer.md` 软链，空目录首次提交后工作区干净，且不覆盖项目原有的自定义 agent
-- [ ] `SKILL.md`、`template/AGENTS.md`、`verification.md`、`git-lifecycle.md` 与 `README.md` 清晰覆盖单 TUI 窗口（子代理盲审、后台/内嵌试跑、`/clear` 切换）与双窗口（第二终端只读评审）两套路径及 Copilot CLI 沙箱注意事项
-- [ ] `make test` 与 `bash .agents/skills/sdm/scripts/verify.sh` 全部检查通过
+- [x] 全新空目录安装、已有项目安装及 `--update` 升级均正确建立/更新 `.agents/skills/sdm/agents/sdm-reviewer.md` 与 `.claude/agents/sdm-reviewer.md` 软链，空目录首次提交后工作区干净，且不覆盖项目原有的自定义 agent
+- [x] `SKILL.md`、`template/AGENTS.md`、`verification.md`、`git-lifecycle.md` 与 `README.md` 清晰覆盖单 TUI 窗口（子代理盲审、后台/内嵌试跑、`/clear` 切换）与双窗口（第二终端只读评审）两套路径及 Copilot CLI 沙箱注意事项
+- [x] `make test` 与 `bash .agents/skills/sdm/scripts/verify.sh` 全部检查通过
 
 ## 验证 Verification
-- 自动：`bash .agents/skills/sdm/scripts/verify.sh`（执行 `make test` 全量交付测试并完成差异扫描）
-- 手动：在临时目录实测 `install.sh` 全新安装与 `--update` 升级输出，核对生成的 `.claude/agents/sdm-reviewer.md` 软链、文档说明与 `preflight.sh` 状态
+- 自动：`bash .agents/skills/sdm/scripts/verify.sh`（运行 `make test` 全量 13 项测试套件并完成差异扫描；`.agents/`、`.claude/`、`AGENTS.md` 的 referee 变更提示属于本工作项对 skill 本身的预期修改）
+- 手动：在临时目录实测空目录首次安装、已有项目升级与冲突保护，并在本仓库实跑 `setup.sh`、`preflight.sh` 与 `review-target.sh`
+
+## 交接 Handoff
+- 基线提交（base）：`91bd9b2eb9c71f77b608fe2b994b69c0a4c1454f`（`main`）
+- 候选提交（head）：见 `feature/single-and-dual-window` 最新提交
+- 证据：`verify.sh` 全量测试通过（新增 `test_empty_repo_install_commits_all_links_and_protects_existing_reviewer` 并扩展 `test_install_and_upgrade_preserve_consumer_settings`）
+- 缺口：无
+- 下一位负责人：PM 验收（可直接在本窗口输入 `评审`，或在第二终端输入 `评审`），确认后回复“合并”
 
 ## 变更记录 Changes
 - 2026-12-12 立项：在保留双窗口跨工具评审的基础上，补齐单 TUI 窗口全生命周期支持。

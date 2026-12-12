@@ -32,7 +32,7 @@ Scripts (run from the repo root):
 
 **3 · IMPLEMENT — your way.**
 - *Stay in scope.* A material change — a new or changed acceptance criterion, a new subsystem, a data-model or public-interface change, effort far beyond the plan — means: stop → tell the PM → update plan.md (变更记录) and commit, or split off a new work item. Unrelated bugs or ideas: don't fix them; save them for the 验收包's 顺带发现.
-- *Commit checkpoints.* Commit each logical step (`<type>: <what>`). Stopping mid-way, add a body line `Next: <what remains>`. Never end a session with uncommitted work. If the chat grows long, commit with `Next:` and suggest the PM continue in a fresh chat.
+- *Commit checkpoints.* Commit each logical step (`<type>: <what>`). Stopping mid-way, add a body line `Next: <what remains>`. Never end a session with uncommitted work. If the chat grows long, commit with `Next:` and suggest the PM run `/clear` (single window) or continue in a fresh chat with "继续上次的工作".
 - *Hand off the first reviewable change.* Share the item, base/head SHAs, scope, evidence, gaps and next owner in the draft PR (if publishing is authorized) or the shared local plan. Do not stack dependent items before the reviewer picks it up or the PM agrees to group them. Independent authorized work can continue.
 
 **4 · VERIFY — evidence, not belief.**
@@ -42,8 +42,9 @@ Scripts (run from the repo root):
 
 **5 · INTEGRATE — the PM accepts, then merge.** Use [git-lifecycle.md](references/git-lifecycle.md) to merge the reviewed commit and check what landed.
 - Write the **验收包** (template below): the PR body in GitHub mode, your message to the PM in local mode. Keep the main body in plain product language; tuck file paths, commit SHAs and raw `verify.sh` output into the collapsible bottom section so non-developer PMs read what changed and how to try it first.
-- Tell the PM it is ready for review (second console: just say "评审", or "评审 <branch>" if multiple items are open) and acceptance. Fix 必须改 findings, then re-verify.
-- Merge only after the PM says "合并" (the PM may pre-authorize tiny changes). Delete the branch, return to main, and tell the PM: "本工作项已完成，请开新会话做下一个。"
+- Make **怎么试** runnable even when the PM only has this single TUI window: for a web, GUI or server app, start a background preview process when feasible and include the ready-to-open local URL (stop it before merging); for a CLI or script, include an in-TUI trial hint (`!<cmd>`, or `$` then `exit` in Copilot CLI) or offer to run a sample input live.
+- Tell the PM it is ready for review and acceptance — either reply "评审" right here (single window: delegates to an isolated `sdm-reviewer` subagent) or say "评审" in a second console (dual window, optionally another CLI; "评审 <branch>" if multiple items are open). Fix 必须改 findings, then re-verify.
+- Merge only after the PM says "合并" (the PM may pre-authorize tiny changes). Stop any background preview you started, delete the branch, return to main, and tell the PM: "本工作项已完成，请输入 /clear（单窗口）或开新会话做下一个。"
 
 ## Decision rights
 
@@ -59,8 +60,10 @@ Rule of thumb: 撤得回的自己定，撤不回的先问。
 - "进度？" → four lines: 阶段 / 已完成 / 下一步 / 需要你决定.
 - A new idea mid-item → ask: "现在做（更新计划和验收标准），还是作为下一个工作项？"
 
-## Review console (read-only)
-When asked to review ("评审" or "评审 <branch>"), run `bash .agents/skills/sdm/scripts/review-target.sh [branch]` to resolve the candidate without requiring the PM to look up branch names, then follow references/verification.md § Review. Never edit code, commit, switch branches or stash: the dev console shares this working copy.
+## Review (single-window subagent or second console)
+When asked to review ("评审" or "评审 <branch>"), first resolve the pinned candidate with `bash .agents/skills/sdm/scripts/review-target.sh [branch]` so the PM does not need to look up branch names:
+- **In-session (single TUI)**: If this chat planned or wrote the candidate, never self-review in place. Delegate to a fresh, context-isolated subagent (prefer `sdm-reviewer` in `.claude/agents/sdm-reviewer.md`), passing only `BRANCH`, `SHA`, `BASE`, `PLAN` and the delivery mode (GitHub PR vs local `docs/work/<id>/review.md`) — no coding history or rationale. Show the subagent's report verbatim to the PM. If the harness cannot spawn an isolated subagent, ask the PM to `/clear` and say "评审" (or use a second console).
+- **Dedicated review console (second window, or a clean session after `/clear`)**: Follow [references/verification.md § Review](references/verification.md#review) directly. Never edit product files, commit, switch branches or stash: a dev console may share this working copy.
 
 ## Templates
 

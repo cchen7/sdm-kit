@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reinstall the project Git guards and the Claude Code skill link.
+# Reinstall the project Git guards and the Claude/Copilot skill and reviewer links.
 root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "SDM setup: not a git repository" >&2; exit 1; }
 cd "$root" || exit 1
 G=.agents/skills/sdm/hooks/guard.sh
@@ -41,6 +41,23 @@ elif [ -f .agents/skills/sdm/SKILL.md ] && mkdir -p .claude/skills && ln -s "$ta
   echo "SDM setup: linked $link → .agents/skills/sdm"
 else
   echo "SDM setup: could not link the Claude Code skill." >&2
+  rc=1
+fi
+
+reviewer=.claude/agents/sdm-reviewer.md
+reviewer_target=../../.agents/skills/sdm/agents/sdm-reviewer.md
+if [ -L .claude ] || [ -L .claude/agents ]; then
+  echo "SDM setup: use a project-local directory for .claude/agents." >&2
+  rc=1
+elif [ -L "$reviewer" ] && [ "$(readlink "$reviewer")" = "$reviewer_target" ] && [ -f "$reviewer" ]; then
+  echo "SDM setup: reviewer subagent link OK"
+elif [ -e "$reviewer" ] || [ -L "$reviewer" ]; then
+  echo "SDM setup: $reviewer already exists and was not replaced. Use it or move it before installing the SDM link." >&2
+  rc=1
+elif [ -f .agents/skills/sdm/agents/sdm-reviewer.md ] && mkdir -p .claude/agents && ln -s "$reviewer_target" "$reviewer"; then
+  echo "SDM setup: linked $reviewer → .agents/skills/sdm/agents/sdm-reviewer.md"
+else
+  echo "SDM setup: could not link the reviewer subagent." >&2
   rc=1
 fi
 exit "$rc"

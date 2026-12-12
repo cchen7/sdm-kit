@@ -35,9 +35,9 @@ For each criterion in plan.md, record the candidate or artifact, evidence source
 For unattended desktop QA, verify the test process and isolated data location before interacting. If a tool might start the ordinary app or the target cannot be confirmed, leave that case blocked. Separate fixture-based checks from actual input; a PM grant does not change host permissions.
 
 ## Review
-Goal: an independent check of one pinned commit against plan.md — not a rewrite, not style preferences.
+Goal: an independent check of one pinned commit against plan.md — not a rewrite, not style preferences. Run it either in a **second terminal window** (dedicated review console, optionally another CLI) or inside a **single TUI window via an isolated `sdm-reviewer` subagent** (fresh context receiving only `BRANCH`, `SHA`, `BASE`, `PLAN` and delivery mode — never self-reviewed in the coding conversation; configurable to a different model via `/subagents` or agent frontmatter).
 1. Pin: run `bash .agents/skills/sdm/scripts/review-target.sh [branch]` to resolve `BRANCH`, `SHA`, `BASE` and `PLAN`. When the PM says only "评审", it automatically selects the sole unmerged work branch; if multiple unmerged branches exist, ask the PM which item to review using their plan titles rather than raw Git branch names.
-2. Read through git objects only: `git diff $BASE $SHA`, `git show $SHA:<path>`, `git log $BASE..$SHA`. Never checkout, switch, stash, reset, commit or edit: the dev console shares this working copy.
+2. Read through git objects only: `git diff $BASE $SHA`, `git show $SHA:<path>`, `git log $BASE..$SHA`. Never checkout, switch, stash, reset, commit or edit product files: a dev session may share this working copy.
 3. Check, in order:
    - Scope: every change traces to plan.md; flag unrelated changes.
    - For persistence, permissions, privacy or accounting, derive a counterexample from the user promise before reading the developer's tests. Write the input and expected result, then try it on the pinned candidate: for example, a replayed cumulative total must not add the same calls again, including after an upgrade. Have the developer keep regressions as tests and independently verify the fix.
@@ -45,7 +45,7 @@ Goal: an independent check of one pinned commit against plan.md — not a rewrit
    - Referee: changes to tests, checks, CI, hooks, sdm files or AGENTS.md are justified; nothing is weakened.
    - Risks: likely bugs, security or privacy issues, data loss, unhandled errors on user paths.
    - Honesty: the 验收包 matches the diff and the evidence.
-4. Optional, recommended in local mode — run the checks yourself on the pinned commit in a throwaway worktree: `git worktree add --detach <tmp> $SHA`, install dependencies there, `CI=true SDM_BASE_SHA="$BASE" bash .agents/skills/sdm/scripts/verify.sh`, then `git worktree remove --force <tmp>`.
+4. Optional, recommended in local mode — run the checks yourself on the pinned commit in a throwaway worktree: `git worktree add --detach <tmp> $SHA`, install dependencies there, `CI=true SDM_BASE_SHA="$BASE" bash .agents/skills/sdm/scripts/verify.sh`, then `git worktree remove --force <tmp>`. If a CLI sandbox locks `.git/worktrees` or `.git` read-only, skip the worktree run rather than touching the working tree, and note that automated checks were verified from the recorded `verify.sh` / CI evidence.
 5. Report in Chinese, product language first: verdict 可以验收 / 需修改; findings graded 必须改 / 建议改 / 可忽略, each with a plain-language explanation (plus `file:line` for the developer); put the pinned `BRANCH` and `SHA` on a reference line at the bottom.
 6. Record head, base, verdict, open findings and who acts next in the shared handoff. If separately authorized to fix a critical finding yourself, hand that fix to another reviewer.
-7. Deliver: GitHub mode → `gh pr comment <PR> --body-file <file>`. Local mode → append a section `## Review @<SHA>` to `docs/work/<id>/review.md` — the only file you may write.
+7. Deliver: GitHub mode → `gh pr comment <PR> --body-file <file>`. Local mode → append a section `## Review @<SHA>` to `docs/work/<id>/review.md` — the only file you may write. When running as a subagent in a single TUI window, also return the full report verbatim so the parent chat displays it to the PM.

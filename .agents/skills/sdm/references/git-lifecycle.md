@@ -21,7 +21,7 @@ GitHub mode when `origin` points to GitHub and `gh auth status` succeeds; otherw
 Message `<type>: <what changed>`. Stopping mid-way: add a body line `Next: <what remains>`; preflight shows it to the next session.
 
 ## Integrate: GitHub mode
-1. At the first reviewable checkpoint, when publishing is authorized, `git push -u origin HEAD` and open a draft with `gh pr create --draft --base main --title "<type>: <标题>" --body-file <file>`. Use this same PR for the final 验收包. Without push authorization, share the local commit range.
+1. At the first reviewable checkpoint, when publishing is authorized, `git push -u origin HEAD` (or `git push origin HEAD` if a CLI sandbox keeps `.git/config` read-only; if `-u` prints `could not write config file` after transferring objects, the remote branch is already up) and open a draft with `gh pr create --draft --base main --title "<type>: <标题>" --body-file <file>`. Use this same PR for the final 验收包. Without push authorization, share the local commit range.
 2. Record the reviewed full head SHA and the target base SHA. If the base advances across a shared manifest, migration or user path, verify the combined tree and record its tree ID before merging.
 3. `gh pr checks --watch` — red CI = not done.
 4. Review findings arrive as PR comments: fix, re-verify, push, update the body (`gh pr edit --body-file <file>`).
@@ -42,12 +42,14 @@ Message `<type>: <what changed>`. Stopping mid-way: add a body line `Next: <what
 3. Conflict: `git merge --abort`, `git switch <type>/<id>`, `git merge main`, resolve there, re-verify, retry.
 
 ## After the merge
-Tell the PM the item is done and suggest a new chat for the next one. The PR (or merge commit), plan.md and the commits are the permanent record. A grant to merge covers that action and scope; it does not grant permission to publish a release or send a different artifact. Carry forward still-valid grants without asking again.
+Stop any background preview server started for acceptance. Tell the PM the item is done and suggest `/clear` (in a single TUI window) or a new chat for the next one. The PR (or merge commit), plan.md and the commits are the permanent record. A grant to merge covers that action and scope; it does not grant permission to publish a release or send a different artifact. Carry forward still-valid grants without asking again.
 
 ## Ask the PM first
 Any `push --force`, `reset --hard`, rebase of pushed commits, `branch -D`, `clean -fdx`, discarding uncommitted work (`checkout -- .`, `restore .`, `stash drop`), history rewriting, deleting tags, releases or remote branches you didn't create, changing remotes, hooks or git config.
 
 ## Harness notes
-- Codex's default sandbox keeps `.git` read-only, so branch, commit and merge need approval. Ask with a one-line justification; never work around the sandbox.
-- Worktrees are optional in v1. If your harness makes one per task (e.g. Claude Code `--worktree`), keep one per work item and remove it after merge. Avoid them in Codex on Linux/WSL: commits fail inside linked worktrees.
-- Hook managers that take over git hooks (husky, pre-commit, lefthook) displace the SDM guard and preflight will fail. Don't add one without the PM's approval.
+- **Single TUI vs dual window**: Both workflows preserve `1 work item = 1 chat`. In a single TUI window, use `/clear` (Copilot CLI, Claude Code, Codex) between work items, delegate `评审` to the isolated `sdm-reviewer` subagent (optionally assign it a distinct model via `/subagents` in Copilot CLI or `model:` in `.claude/agents/sdm-reviewer.md`), and support manual acceptance via background preview tasks or in-TUI shell escapes (`!<cmd>`; lone `$` → `exit` in Copilot CLI). In dual-window mode, code in window 1 and run read-only `评审` in window 2 (even across different CLIs).
+- **Codex**: default sandbox keeps `.git` read-only, so branch, commit and merge need approval. Ask with a one-line justification; never work around the sandbox.
+- **GitHub Copilot CLI**: `/sandbox` allows commits and `git push origin HEAD`, but keeps `.git/hooks`, `.git/config`, repo settings files and (once linked worktrees exist) `.git/worktrees` read-only. Request unsandboxed approval (or ask the PM to run `! bash .agents/skills/sdm/scripts/setup.sh` outside the sandbox) when installing hooks, adding remotes or creating review worktrees, and prefer `git push origin HEAD` over `git push -u`. The skill is also available as `/sdm`. `CLAUDE.md` (`@AGENTS.md`) is retained for Claude Code; in Copilot CLI, keep `AGENTS.md` concise or toggle duplicate instruction files via `/instructions`.
+- **Worktrees**: optional in v1. If your harness makes one per task (e.g. Claude Code `--worktree`), keep one per work item and remove it after merge. Avoid them in Codex on Linux/WSL: commits fail inside linked worktrees.
+- **Hook managers**: tools that take over git hooks (husky, pre-commit, lefthook) displace the SDM guard and preflight will fail. Don't add one without the PM's approval.

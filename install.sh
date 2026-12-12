@@ -24,7 +24,7 @@ if ! git rev-parse --git-dir >/dev/null 2>&1; then
 fi
 top=$(git rev-parse --show-toplevel)
 [ "$top" = "$(pwd -P)" ] || { echo "SDM: please run this at the repository root: $top"; exit 1; }
-for p in .agents .agents/skills "$SKILL" "$SKILL"/{hooks,references,scripts} .claude .claude/skills .github .github/workflows docs docs/work; do
+for p in .agents .agents/skills "$SKILL" "$SKILL"/{agents,hooks,references,scripts} .claude .claude/{agents,skills} .codex .codex/agents .github .github/workflows docs docs/work; do
   if [ -L "$p" ]; then
     echo "SDM: $p is a symlink; use a project-local directory before installing." >&2
     exit 1
@@ -97,7 +97,7 @@ if [ "$new_empty_repo" = 1 ]; then
     echo 'SDM: configure a Git name and email for this repository before committing the installed files.' >&2
     exit 1
   fi
-  git add -- AGENTS.md CLAUDE.md .gitignore "$SKILL" .claude/skills/sdm .github/workflows/sdm-verify.yml docs/work/README.md
+  git add -f -- AGENTS.md CLAUDE.md .gitignore "$SKILL" .claude/skills/sdm .claude/agents/sdm-reviewer.md .codex/agents/sdm-reviewer.toml .github/workflows/sdm-verify.yml docs/work/README.md
   git commit -q --no-verify -m "chore: install SDM control plane"
   echo "SDM: first commit created on main"
 else
@@ -105,7 +105,7 @@ else
 fi
 cat <<'NEXT'
 
-SDM 已就绪。在目标项目打开 Codex、Claude Code 或 GitHub Copilot CLI。
-新项目：按 SDM 流程，先做 bootstrap：<一句话描述你的产品>
-已有项目：按 SDM 流程：<需求>
+SDM 已就绪。在目标项目打开 Codex、Claude Code 或 GitHub Copilot CLI（单窗口或双窗口均可）。
+新项目：按 SDM 流程，先做 bootstrap：<一句话描述你的产品>（或 /sdm bootstrap：<一句话描述你的产品>）
+已有项目：按 SDM 流程：<需求>（或 /sdm <需求>）
 NEXT

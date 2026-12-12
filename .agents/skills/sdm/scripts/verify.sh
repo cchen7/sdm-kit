@@ -111,12 +111,12 @@ done
 # 4 · Diff scan: referee changes, weakened tests, size.
 if [ -n "$mb" ]; then
   [ -z "$(git status --porcelain)" ] || warns+=("checks created or changed files — keep build outputs in .gitignore: $(git status --porcelain | head -n 3 | tr '\n' ' ')")
-  f=$(git diff --name-only "$mb" HEAD | grep -E '^(AGENTS\.md|CLAUDE\.md|\.agents/|\.claude/|\.github/|Makefile$)|(^|/)(\.eslintrc[^/]*|eslint\.config\.[^/]*|ruff\.toml|pytest\.ini|tox\.ini|setup\.cfg|tsconfig[^/]*\.json|\.golangci[^/]*)$' | head -n 8 | tr '\n' ' ')
+  f=$(git diff --name-only "$mb" HEAD | grep -E '^(AGENTS\.md|CLAUDE\.md|\.agents/|\.claude/|\.codex/|\.github/|Makefile$)|(^|/)(\.eslintrc[^/]*|eslint\.config\.[^/]*|ruff\.toml|pytest\.ini|tox\.ini|setup\.cfg|tsconfig[^/]*\.json|\.golangci[^/]*)$' | head -n 8 | tr '\n' ' ')
   [ -n "$f" ] && warns+=("referee/check config changed: $f")
   git diff "$mb" HEAD -- package.json | grep -Eq '^[-+][[:space:]]*"(test|lint|typecheck|build)"[[:space:]]*:' && warns+=("package.json check scripts changed")
   f=$(git diff --name-only --diff-filter=D "$mb" HEAD | grep -E '(^|/)(tests?|__tests__|spec)/|[._-](test|spec)\.[A-Za-z]+$|_test\.go$|(^|/)test_[^/]*\.py$' | head -n 5 | tr '\n' ' ')
   [ -n "$f" ] && warns+=("test files deleted: $f")
-  added=$(git diff -U0 "$mb" HEAD -- . ':(exclude).agents' ':(exclude).claude' | grep -E '^\+([^+]|$)')
+  added=$(git diff -U0 "$mb" HEAD -- . ':(exclude).agents' ':(exclude).claude' ':(exclude).codex' | grep -E '^\+([^+]|$)')
   n=$(printf '%s\n' "$added" | grep -cE '\.(skip|only)\(|(^|[^A-Za-z0-9_])x(it|describe|test)\(|@pytest\.mark\.(skip|xfail)|pytest\.skip\(|@unittest\.skip|t\.Skip\(|#\[ignore\]')
   [ "$n" -gt 0 ] && warns+=("$n added test skip/only/xfail marker(s)")
   n=$(printf '%s\n' "$added" | grep -cE 'eslint-disable|@ts-(ignore|nocheck|expect-error)|#[[:space:]]*noqa|#[[:space:]]*type:[[:space:]]*ignore|pragma: no cover|#\[allow\(|//[[:space:]]*nolint')

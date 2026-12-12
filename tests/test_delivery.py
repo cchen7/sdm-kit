@@ -177,8 +177,16 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(self.cmd("git", "diff", "--cached", "--name-only"), "")
 
     def test_empty_repo_install_commits_all_links_and_protects_existing_reviewer(self):
-        no_gpg = dict(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="commit.gpgsign", GIT_CONFIG_VALUE_0="false")
         with tempfile.TemporaryDirectory() as empty_dir:
+            excludes = Path(empty_dir).resolve() / "global-ignore"
+            excludes.write_text(".claude/\n.codex/\n")
+            no_gpg = dict(
+                GIT_CONFIG_COUNT="2",
+                GIT_CONFIG_KEY_0="commit.gpgsign",
+                GIT_CONFIG_VALUE_0="false",
+                GIT_CONFIG_KEY_1="core.excludesFile",
+                GIT_CONFIG_VALUE_1=str(excludes),
+            )
             target = Path(empty_dir).resolve() / "fresh-app"
             out = self.cmd("bash", str(KIT / "install.sh"), str(target), env=no_gpg)
             self.assertIn("first commit created on main", out)
@@ -197,6 +205,7 @@ class DeliveryTests(unittest.TestCase):
             self.assertIn("no product code yet", preflight.stdout)
 
         # Refuse to clobber project-owned regular files at either reviewer path.
+        no_gpg = dict(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="commit.gpgsign", GIT_CONFIG_VALUE_0="false")
         for rel in (".claude/agents/sdm-reviewer.md", ".codex/agents/sdm-reviewer.toml"):
             with tempfile.TemporaryDirectory() as custom_dir:
                 target = Path(custom_dir).resolve()

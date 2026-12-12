@@ -97,7 +97,7 @@ if [ "$new_empty_repo" = 1 ]; then
     echo 'SDM: configure a Git name and email for this repository before committing the installed files.' >&2
     exit 1
   fi
-  git add -- AGENTS.md CLAUDE.md .gitignore "$SKILL" .claude/skills/sdm .claude/agents/sdm-reviewer.md .codex/agents/sdm-reviewer.toml .github/workflows/sdm-verify.yml docs/work/README.md
+  git add -f -- AGENTS.md CLAUDE.md .gitignore "$SKILL" .claude/skills/sdm .claude/agents/sdm-reviewer.md .codex/agents/sdm-reviewer.toml .github/workflows/sdm-verify.yml docs/work/README.md
   git commit -q --no-verify -m "chore: install SDM control plane"
   echo "SDM: first commit created on main"
 else

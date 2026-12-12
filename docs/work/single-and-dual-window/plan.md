@@ -15,7 +15,7 @@
   - 会话切换话术与长对话中断指引补充 `/clear` 原地清空上下文（单窗口）与新开会话（双窗口）两种方式
 - 更新 `references/git-lifecycle.md`：补齐 Codex CLI（`.codex` 沙箱只读、项目信任与 `fork_turns="none"`）与 GitHub Copilot CLI（`/sandbox` 下 `.git/hooks`、`.git/config`、`.git/worktrees` 只读处理及 `/instructions` 去重）的对照说明
 - 更新根目录 `AGENTS.md` 与 `README.md`，准确说明三大 CLI 在单窗口全流程与双窗口交叉评审下的用法
-- 在 `tests/test_delivery.py` 补充安装/升级对 Claude/Copilot 与 Codex 双端 `sdm-reviewer` 软链、空仓库首次提交完整性、已有自定义 agent 保护及 `codex --strict-config` 实机角色加载的自动化测试
+- 在 `tests/test_delivery.py` 补充安装/升级对 Claude/Copilot 与 Codex 双端 `sdm-reviewer` 软链、空仓库首次提交完整性（含全局 gitignore 忽略 `.claude`/`.codex` 场景）、已有自定义 agent 保护及 `codex debug prompt-input` 实机角色加载的自动化测试
 
 ## 不做 Out of scope
 - 不削弱 `guard.sh`、`preflight.sh`、`verify.sh`、`review-target.sh` 的门禁与差异扫描判定逻辑

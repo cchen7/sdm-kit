@@ -56,4 +56,4 @@ bash ~/sdm-kit/install.sh ~/code/my-app
 
 ## 许可证
 
-[GNU General Public License v3.0](LICENSE)。
+[MITNC-1.0](LICENSE)（MIT + NO CLAUDE）。

@@ -51,7 +51,9 @@ Codex 角色请求只读文件系统。Claude Code 和 Copilot CLI 的共享角�
 bash ~/sdm-kit/install.sh ~/code/my-app --update
 ```
 
-升级会刷新 `.agents/skills/sdm/` 中随套件分发的文件和 `AGENTS.md` 的 SDM 区块。项目规则写在区块外。`.claude/skills/sdm`、`.claude/agents/sdm-reviewer.md` 和 `.codex/agents/sdm-reviewer.toml` 链接到同一份技能目录。
+升级会刷新 `.agents/skills/sdm/` 中随套件分发的文件和 `AGENTS.md` 的 SDM 区块。项目规则写在区块外。`.claude/skills/sdm` 和 `.claude/agents/sdm-reviewer.md` 仍链接到技能目录。
+
+Codex 启动角色时要求入口为普通文件。安装器会把旧版 SDM 软链接 `.codex/agents/sdm-reviewer.toml` 迁移为自动生成的副本。若检测到手动修改或其他同名角色，会保留原文件并提示冲突。升级后请将这份副本一起纳入版本管理。
 
 ## 许可证
 

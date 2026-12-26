@@ -8,10 +8,15 @@ checks=(); rows=(); warns=(); kinds=" "; fail=0
 
 # Pin the candidate before preflight. Checks may share a checkout with another session.
 sha=$(git rev-parse --verify 'HEAD^{commit}') || { echo "SDM-VERIFY: FAIL — no candidate commit"; exit 1; }
-branch=$(git symbolic-ref -q --short HEAD || echo detached)
-untracked=normal
-[ -z "${CI:-}" ] || untracked=no  # CI setup may generate untracked dependencies.
-candidate_status() { git --no-optional-locks status --porcelain --untracked-files="$untracked"; }
+branch=$(git symbolic-ref -q HEAD || echo detached)
+candidate_status() {
+  # Override repository ignore settings. Only CI may leave untracked setup outputs.
+  if [ -n "${CI:-}" ]; then
+    git --no-optional-locks status --porcelain --untracked-files=no --ignore-submodules=untracked
+  else
+    git --no-optional-locks status --porcelain --untracked-files=normal --ignore-submodules=none
+  fi
+}
 
 # 1 · Gate: require a clean candidate. CI does not need a work branch or local hooks.
 if [ -z "${CI:-}" ]; then
@@ -31,7 +36,7 @@ if [ -n "$base" ]; then
     echo "SDM-VERIFY: FAIL — SDM_BASE_SHA must be a full commit ID with available shared history." >&2
     exit 1
   fi
-elif [ -z "${CI:-}" ] && base=$(bash "$SKILL/scripts/base-ref.sh"); then
+elif [ -z "${CI:-}" ] && base=$(bash "$SKILL/scripts/review-target.sh" --base-ref); then
   mb=$(git merge-base "$sha" "$base") || { echo "SDM-VERIFY: FAIL — no shared history with $base"; exit 1; }
 fi
 
@@ -139,7 +144,7 @@ fi
 if [ "$(git rev-parse --verify HEAD)" != "$sha" ]; then
   fail=1; warns+=("HEAD changed during verification — verify the new candidate separately")
 fi
-if [ "$(git symbolic-ref -q --short HEAD || echo detached)" != "$branch" ]; then
+if [ "$(git symbolic-ref -q HEAD || echo detached)" != "$branch" ]; then
   fail=1; warns+=("branch changed during verification — recheck the intended candidate")
 fi
 if ! changes=$(candidate_status) || [ -n "$changes" ]; then
@@ -152,7 +157,7 @@ fi
 res=PASS; [ $fail = 0 ] || res=FAIL
 echo "===== SDM VERIFY EVIDENCE ====="
 echo "Result:  $res"
-echo "Commit:  $sha on $branch · $(date '+%Y-%m-%d %H:%M %z')"
+echo "Commit:  $sha on ${branch#refs/heads/} · $(date '+%Y-%m-%d %H:%M %z')"
 if [ -n "$mb" ]; then
   echo "Diff scan: compared $mb..$sha — $size"
 else

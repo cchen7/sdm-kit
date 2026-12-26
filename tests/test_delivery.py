@@ -79,7 +79,8 @@ class DeliveryTests(unittest.TestCase):
         preflight = self.cmd("bash", str(SKILL / "scripts/preflight.sh"))
         evidence = self.cmd("bash", str(SKILL / "scripts/verify.sh"))
         target = self.cmd("bash", str(SKILL / "scripts/review-target.sh"))
-        self.assertIn("(base: origin/main)", preflight)
+        self.assertIn("(base: refs/remotes/origin/main)", preflight)
+        self.assertIn("BASE_REF=refs/remotes/origin/main\n", target)
         self.assertIn(f"Commit:  {sha} on feature/example", evidence)
         self.assertIn(f"Diff scan: compared {upstream}..{sha}", evidence)
         self.assertIn(f"SHA={sha}\n", target)
@@ -101,6 +102,61 @@ class DeliveryTests(unittest.TestCase):
         out = self.cmd("bash", str(SKILL / "scripts/review-target.sh"), ok=False)
         self.assertIn("committed plan", out)
         self.assertNotIn("SHA=", out)
+
+    def test_trusted_review_resolver_ignores_candidate_scripts(self):
+        sha = self.commit_candidate()
+        for name in ("review-target.sh", "base-ref.sh"):
+            self.write(SKILL / "scripts" / name, "echo ran > unexpected\nexit 1\n")
+        before = self.cmd("git", "status", "--porcelain")
+        out = self.cmd("bash", str(KIT / SKILL / "scripts/review-target.sh"))
+        self.assertIn(f"SHA={sha}\n", out)
+        self.assertEqual(self.cmd("git", "status", "--porcelain"), before)
+        self.assertFalse((self.root / "unexpected").exists())
+
+    def test_tags_never_select_the_base_or_work_branch(self):
+        sha = self.commit_candidate()
+        self.cmd("git", "tag", "main", sha)
+        self.cmd("git", "tag", "feature/example", self.base)
+        preflight = self.cmd("bash", str(SKILL / "scripts/preflight.sh"))
+        self.assertIn("feature/example   (base: refs/heads/main)", preflight)
+        evidence = self.cmd("bash", str(SKILL / "scripts/verify.sh"))
+        self.assertIn(f"Diff scan: compared {self.base}..{sha}", evidence)
+        for args in ((), ("feature/example",), (sha,)):
+            out = self.cmd("bash", str(SKILL / "scripts/review-target.sh"), *args)
+            self.assertIn("BASE_REF=refs/heads/main\n", out)
+            self.assertIn(f"BASE_TIP={self.base}\n", out)
+            self.assertIn(f"SHA={sha}\n", out)
+            self.assertNotIn("ambiguous", out)
+
+    def test_main_guard_with_same_named_tag(self):
+        sha = self.commit_candidate()
+        self.cmd("git", "switch", "-q", "main")
+        self.cmd("git", "tag", "main", sha)
+        blocked = self.cmd("git", "-c", "commit.gpgsign=false", "commit", "-qm", "blocked",
+                           "--allow-empty", ok=False)
+        self.assertIn("no direct commits on main", blocked)
+        self.assertEqual(self.cmd("git", "rev-parse", "HEAD").strip(), self.base)
+
+    def test_ignored_submodule_edits_before_and_during_checks(self):
+        # Build a real local submodule without a network clone or changing Git transport settings.
+        self.cmd("git", "init", "-q", "-b", "main", "lib")
+        tracked = self.write("lib/value", "original\n")
+        self.cmd("git", "-C", "lib", "add", "value")
+        self.cmd("git", "-C", "lib", "-c", "commit.gpgsign=false", "commit", "-qm", "library")
+        self.write(".gitmodules", '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n\tignore = dirty\n')
+        self.commit_candidate("echo changed >> lib/value\n")
+        script = str(SKILL / "scripts/verify.sh")
+        for ci, ignore in (("", "dirty"), ("true", "all")):
+            self.cmd("git", "config", "--local", "submodule.lib.ignore", ignore)
+            tracked.write_text("existing edit\n")
+            self.assertEqual(self.cmd("git", "status", "--porcelain"), "")
+            self.assertIn("uncommitted changes", self.cmd("bash", script, env={"CI": ci}, ok=False))
+            self.assertEqual(tracked.read_text(), "existing edit\n")
+            tracked.write_text("original\n")
+            out = self.cmd("bash", script, env={"CI": ci}, ok=False)
+            self.assertIn("PASS  test", out)
+            self.assertIn("working tree changed", out)
+            self.assertIn("SDM-VERIFY: FAIL", out)
 
     def test_local_verification_rejects_worktree_edits_during_checks(self):
         sha = self.commit_candidate("echo changed >> AGENTS.md\n")
@@ -215,12 +271,42 @@ class DeliveryTests(unittest.TestCase):
             self.write("go.work", f'go 1.20\nuse "{Path(other).resolve()}"\n')
             self.assertIn("outside this checkout", self.verify(ok=False, GOWORK="", **env))
 
+    def assert_codex_copy(self, root):
+        entry = root / ".codex/agents/sdm-reviewer.toml"
+        source = root / SKILL / "agents/sdm-reviewer.toml"
+        self.assertFalse(entry.is_symlink())
+        self.assertTrue(entry.is_file())
+        self.assertEqual(entry.read_bytes().split(b"\n", 1)[1], source.read_bytes())
+
+    def test_codex_reviewer_migration_refresh_and_local_edits(self):
+        self.assert_codex_copy(KIT)
+        entry = self.root / ".codex/agents/sdm-reviewer.toml"
+        entry.unlink()
+        entry.symlink_to("../../.agents/skills/sdm/agents/sdm-reviewer.toml")
+        self.install("--update")
+        self.assert_codex_copy(self.root)
+        source = self.root / SKILL / "agents/sdm-reviewer.toml"
+        source.write_text(source.read_text() + "\n# Next revision\n")
+        self.cmd("bash", str(SKILL / "scripts/setup.sh"))
+        self.assert_codex_copy(self.root)
+        self.install("--update")
+        self.assert_codex_copy(self.root)
+        local = entry.read_text() + "\n# Project customization\n"
+        entry.write_text(local)
+        self.cmd("bash", str(KIT / "install.sh"), str(self.root), "--update", ok=False)
+        self.assertEqual(entry.read_text(), local)
+        entry.unlink()
+        other = self.write("project-agent.toml", "project owned\n")
+        entry.symlink_to(other)
+        self.cmd("bash", str(KIT / "install.sh"), str(self.root), "--update", ok=False)
+        self.assertEqual(entry.resolve(), other)
+        self.assertEqual(other.read_text(), "project owned\n")
+
     def test_install_and_upgrade_preserve_consumer_settings(self):
         self.assertEqual((self.root / ".claude/skills/sdm").resolve(), self.root / SKILL)
         self.assertEqual((self.root / ".claude/agents/sdm-reviewer.md").resolve(),
                          self.root / SKILL / "agents/sdm-reviewer.md")
-        self.assertEqual((self.root / ".codex/agents/sdm-reviewer.toml").resolve(),
-                         self.root / SKILL / "agents/sdm-reviewer.toml")
+        self.assert_codex_copy(self.root)
         custom_agent = self.write(".claude/agents/helper.md", "---\nname: helper\ndescription: project agent\n---\n")
         custom_codex = self.write(".codex/agents/helper.toml",
                                   'name = "helper"\ndescription = "project agent"\ndeveloper_instructions = "help"\n')
@@ -242,7 +328,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(reviewer.read_bytes(), (KIT / SKILL / "agents/sdm-reviewer.md").read_bytes())
         self.assertEqual(codex_reviewer.read_bytes(), (KIT / SKILL / "agents/sdm-reviewer.toml").read_bytes())
         self.assertEqual((self.root / ".claude/agents/sdm-reviewer.md").resolve(), reviewer)
-        self.assertEqual((self.root / ".codex/agents/sdm-reviewer.toml").resolve(), codex_reviewer)
+        self.assert_codex_copy(self.root)
         self.assertEqual(custom_agent.read_text(), "---\nname: helper\ndescription: project agent\n---\n")
         self.assertIn('name = "helper"', custom_codex.read_text())
         self.assertEqual(ci.read_text(), "# project-owned workflow\n")
@@ -254,7 +340,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("/clear", instructions)
         self.assertEqual(instructions.split("<!-- SDM:BEGIN")[1],
                          (KIT / "template/AGENTS.md").read_text().split("<!-- SDM:BEGIN")[1])
-        for rel in ("references/templates.md", "references/verification.md", "scripts/base-ref.sh"):
+        for rel in ("references/templates.md", "references/verification.md", "scripts/review-target.sh"):
             self.assertEqual((self.root / SKILL / rel).read_bytes(), (KIT / SKILL / rel).read_bytes())
         self.assertEqual(self.cmd("git", "diff", "--cached", "--name-only"), "")
 
@@ -293,11 +379,11 @@ class DeliveryTests(unittest.TestCase):
             self.assertTrue((target / ".claude/skills/sdm").is_symlink())
             self.assertEqual((target / ".claude/agents/sdm-reviewer.md").resolve(),
                              target / SKILL / "agents/sdm-reviewer.md")
-            self.assertEqual((target / ".codex/agents/sdm-reviewer.toml").resolve(),
-                             target / SKILL / "agents/sdm-reviewer.toml")
+            self.assert_codex_copy(target)
             preflight = subprocess.run(("bash", str(SKILL / "scripts/preflight.sh")), cwd=target, env=self.env,
                                        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             self.assertIn("no product code yet", preflight.stdout)
+            self.assertIn("references/templates.md#bootstrap", preflight.stdout)
 
         # Refuse to clobber project-owned regular files at either reviewer path.
         no_gpg = dict(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="commit.gpgsign", GIT_CONFIG_VALUE_0="false")

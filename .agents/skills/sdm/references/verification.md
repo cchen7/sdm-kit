@@ -3,7 +3,7 @@
 Read before the first verify in a project, when verify fails or finds nothing, and when reviewing.
 
 ## What verify.sh does
-1. Pin the full commit ID and branch. Locally require preflight and a clean checkout. CI skips branch and hook prerequisites and tolerates untracked setup files. Both modes require clean tracked files and index.
+1. Pin the full commit ID and branch. Locally require preflight and a clean checkout. CI skips branch and hook prerequisites and tolerates untracked setup files. Both modes check tracked files, the index and checked-out submodules before and after checks, overriding submodule ignore settings.
 2. Discover the repo's own checks:
    - A root `Makefile` defining any of `test:` `lint:` `build:` → only those targets. Use this for multi-stack repos or unusual commands.
    - Otherwise every detected stack contributes:
@@ -18,7 +18,7 @@ Read before the first verify in a project, when verify fails or finds nothing, a
 4. When a comparison base is available, scan its merge base with HEAD: referee changes (AGENTS.md, sdm files, CI, Makefile, check scripts and configs), deleted tests, added skip/only markers and lint suppressions, size (> 30 files or > 1000 changed lines, lockfiles excluded).
 5. Recheck the branch, HEAD and checkout before printing EVIDENCE. A changed candidate fails even if all commands passed. Local non-ignored untracked files count as changes. These start/end checks cannot detect edits that are undone during a run. Keep other writers out of the checkout during verification.
 
-Preflight, local verification and review use `scripts/base-ref.sh`. It selects main/master, preferring its locally known origin ref when strictly ahead, and falls back to origin/main or origin/master. It never fetches. The comparison starts at the merge base (`BASE`). The selected branch tip (`BASE_TIP`) can be newer. In CI use `SDM_BASE_SHA=<full base commit>` with both histories available. An invalid explicit base fails. Without a comparison base the scan is marked NOT RUN. Record a separate comparison before concluding checks were preserved.
+Preflight and local verification share the resolver's `--base-ref` mode. It selects refs/heads/main or refs/heads/master, preferring its locally known origin ref when strictly ahead, and falls back to refs/remotes/origin/main or refs/remotes/origin/master. It never fetches. The comparison starts at the merge base (`BASE`). The selected branch tip (`BASE_TIP`) can be newer. In CI use `SDM_BASE_SHA=<full base commit>` with both histories available. An invalid explicit base fails. Without a comparison base the scan is marked NOT RUN. Record a separate comparison before concluding checks were preserved.
 
 Match the complete evidence range to review-target.sh. Any new commit requires fresh verification. CI may exercise a synthetic merge commit. Record the exact commit tested and the PR head separately. Reconcile the difference before integration.
 
@@ -40,7 +40,10 @@ For unattended desktop QA, verify the test process and isolated data location be
 
 Use a fresh reviewer or an independent console. Inspect one pinned candidate against the user's promise. The reviewer returns a report in chat only. No edits, staging, commits, checkouts, stashes, worktrees, installs, execution of candidate code or publication. If extra testing is necessary, specify the case for an authorized developer to run in isolation.
 
-1. Use the supplied `BRANCH`, full `SHA`, `BASE` and `PLAN`. Otherwise run the trusted installed `bash .agents/skills/sdm/scripts/review-target.sh [branch-or-commit]` once. With multiple candidates, present the plan titles. Missing or ambiguous evidence must be identified. Never evaluate script output as shell input.
+1. Prefer supplied `BRANCH`, full `SHA`, `BASE` and `PLAN`. Never run scripts from the reviewed checkout. For a developer handoff only, an independently trusted, self-contained copy of `review-target.sh` outside that checkout can resolve these values from the project directory. Never evaluate the output as shell input. For a review without a handoff, use Git directly.
+   - List full refs with `git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin`. Select the base as above, checking ancestry with `git merge-base --is-ancestor`. Resolve its full tip with `git rev-parse --verify "$BASE_REF^{commit}"`.
+   - For an unnamed item use `git for-each-ref --no-merged="$BASE_TIP" --format='%(refname)' refs/heads`. Exclude main/master. If empty, try refs/remotes/origin excluding HEAD/main/master. If multiple remain, show committed plan titles and ask which to review.
+   - Resolve the selected full branch ref or commit to `SHA` with `git rev-parse --verify --end-of-options "$REF^{commit}"`. Compute `BASE` with `git merge-base "$BASE_TIP" "$SHA"`. Use `docs/work/<id>/plan.md` for a work branch. For a bare commit require exactly one added or modified plan in the comparison. Report missing or ambiguous identifiers without guessing.
 2. Check that the supplied commits exist and the plan is readable at the pinned SHA. Inspect Git objects even if the checkout is on another branch. Commands below use the resolved values.
 
        git rev-parse --verify "$SHA^{commit}"

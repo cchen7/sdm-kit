@@ -4,7 +4,8 @@
 protected='^(main|master)$'; zero='^0+$'
 case $(basename "$0") in
   pre-commit)
-    br=$(git symbolic-ref -q --short HEAD) || exit 0      # detached HEAD (rebase etc.): allow
+    br=$(git symbolic-ref -q HEAD) || exit 0      # detached HEAD (rebase etc.): allow
+    br=${br#refs/heads/}
     if [[ $br =~ $protected ]] && ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
       echo "SDM: 不能直接在 $br 上提交 / no direct commits on $br." >&2
       echo "     先建工作分支 / create a work branch first: git switch -c feature/<id>" >&2

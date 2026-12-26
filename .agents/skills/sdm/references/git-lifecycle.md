@@ -7,7 +7,7 @@ One work item has one work branch, one `docs/work/<id>/` directory and at most o
 1. Inspect `git status --short --branch`, staged and unstaged diffs, the current plan and recent commits. If resuming the same goal, stay on its branch. For a new item, make sure switching will preserve existing work. Avoid moving user edits, implicit stashes and bulk staging. If necessary use an authorized separate checkout or resolve ownership with the user.
 2. Start from the current base. On a clean checkout, `git switch main`, then `git pull --ff-only` when tracking a remote and synchronization is appropriate. Stop on divergent history. Use `git switch -c <type>/<id>` with type feature, fix, chore, refactor or docs and a short kebab-case id unused under docs/work/.
 3. Commit only the [plan](templates.md) as the branch's first commit. Check the staged diff first. If other work is already staged, keep it out of every commit. Run `bash .agents/skills/sdm/scripts/preflight.sh`. For a fresh clone, restore missing project links and guards with `bash .agents/skills/sdm/scripts/setup.sh` within installation authority. Preserve custom hooks and respect sandbox limits.
-4. Commit coherent steps as `<type>: <what changed>`. Include `Next: <remaining work>` in the body when interrupted. Use `git merge main` on the work branch to reconcile changes when necessary. Resolve conflicts there, preserving others' work. Avoid rewriting published history.
+4. Commit coherent steps as `<type>: <what changed>`. Include `Next: <remaining work>` in the body when interrupted. Use `git merge refs/heads/main` on the work branch to reconcile changes when necessary. Resolve conflicts there, preserving others' work. Avoid rewriting published history.
 
 ## Handoff
 
@@ -27,9 +27,10 @@ Keep the final verdict and reviewed SHA in the merge message with the 验收包.
 
     # Set WORK_BRANCH, REVIEWED_HEAD and BASE_TIP from the checked handoff.
     # MESSAGE_FILE contains the approved merge message outside the checkout.
-    if [ -z "$(git status --porcelain)" ] &&
-       [ "$(git rev-parse --verify "$WORK_BRANCH^{commit}")" = "$REVIEWED_HEAD" ] &&
-       [ "$(git rev-parse --verify main)" = "$BASE_TIP" ]; then
+    if changes=$(git status --porcelain --untracked-files=normal --ignore-submodules=none) &&
+       [ -z "$changes" ] &&
+       [ "$(git rev-parse --verify "refs/heads/$WORK_BRANCH^{commit}")" = "$REVIEWED_HEAD" ] &&
+       [ "$(git rev-parse --verify refs/heads/main)" = "$BASE_TIP" ]; then
       git switch main && git merge --no-ff "$REVIEWED_HEAD" -F "$MESSAGE_FILE"
     else
       echo "Recheck the checkout, work head and target before merging."
@@ -45,6 +46,6 @@ Stop only previews started for the item. Clean up only authorized, fully merged 
 
 Check the installed harness, project trust and effective permissions. Avoid hard-coded models and global settings. Use one developer session plus a fresh reviewer, or two consoles sharing the same objects. Do not run two writers in one checkout.
 
-- [Codex](https://developers.openai.com/codex/subagents) loads `.codex/agents/sdm-reviewer.toml` in supported trusted projects. The role requests a read-only filesystem. Use a fresh context (`fork_turns="none"` where available). Respect protected paths and request only the permissions needed for authorized development operations.
+- [Codex](https://developers.openai.com/codex/subagents) loads `.codex/agents/sdm-reviewer.toml` in supported trusted projects. Discovery can succeed while spawning fails. Codex 0.180.0 [opens the role](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/agent/role.rs) with [no-follow semantics](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/exec-server/src/regular_file.rs). Keep the generated entry a regular file. The role requests a read-only filesystem. Use a fresh context (`fork_turns="none"` where available). Respect protected paths and request only the permissions needed for authorized development operations.
 - [Claude Code](https://code.claude.com/docs/en/sub-agents) and [Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) share `.claude/agents/sdm-reviewer.md`. Use a fresh subagent without coding history. The tool list retains Read and Bash for Git inspection. Bash can write, so the prompt and tool list alone do not enforce a read-only filesystem. Use a read-only environment when strict enforcement is required. Check for a higher-priority role of the same name.
 - If the role, fresh context or required restrictions are unavailable, use a clean independent console with the right permissions. Report any remaining verification gap.

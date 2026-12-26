@@ -6,10 +6,11 @@ cd "$root" || exit 1
 SKILL=.agents/skills/sdm; rc=0; warns=""
 warn() { warns="$warns  ! $1"$'\n'; }
 same() { [ -f "$1" ] && [ "$(git hash-object --no-filters "$1")" = "$(git hash-object --no-filters "$2")" ]; }   # portable cmp
-base=$(bash "$SKILL/scripts/base-ref.sh")
-br=$(git symbolic-ref -q --short HEAD) || br="(detached)"
+base=$(bash "$SKILL/scripts/review-target.sh" --base-ref)
+br=$(git symbolic-ref -q HEAD) || br="(detached)"
+br=${br#refs/heads/}
 head=$(git rev-parse -q --verify HEAD) || head="(unborn)"
-changes=$(git --no-optional-locks status --porcelain --untracked-files=normal) || exit 1
+changes=$(git --no-optional-locks status --porcelain --untracked-files=normal --ignore-submodules=none) || exit 1
 dirty=$(printf '%s' "$changes" | grep -c .)
 [ "$dirty" = 0 ] || warn "Inspect staged, unstaged and untracked files; preserve work outside this task."
 hooks=$(git rev-parse --git-path hooks)
@@ -17,7 +18,7 @@ for h in pre-commit pre-push; do
   [ -x "$hooks/$h" ] && same "$hooks/$h" "$SKILL/hooks/guard.sh" || { rc=1; warn "guard hook '$h' missing, disabled or modified → bash $SKILL/scripts/setup.sh"; }
 done
 [ -z "$(git ls-files | grep -vE '^(AGENTS\.md|CLAUDE\.md|\.gitignore|\.agents/|\.claude/|\.codex/|\.github/|docs/)' | head -n 1)" ] &&
-  warn "no product code yet → the first work item is chore/bootstrap (SKILL.md step 0)"
+  warn "no product code yet → the first work item is chore/bootstrap (references/templates.md#bootstrap)"
 re='^(feature|fix|chore|refactor|docs)/[a-z0-9][a-z0-9._-]*$'
 case $br in
   main|master)

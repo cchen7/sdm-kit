@@ -552,6 +552,16 @@ class DeliveryTests(unittest.TestCase):
         self.write("test.sh", "#!/bin/sh\nexit 0\n", 0o755)
         self.assertIn("SDM-VERIFY: PASS", self.verify())
 
+    def test_make_variable_and_test_directory_do_not_hide_a_failing_suite(self):
+        self.write("Makefile", "test := test/test_smoke.sh\nlint:\n\t@true\n")
+        suite = self.write("test/test_smoke.sh", "#!/bin/sh\nexit 1\n", 0o755)
+        result = self.verify(ok=False)
+        self.assertIn("PASS  lint   make lint", result)
+        self.assertIn("FAIL  test   ./test/test_smoke.sh", result)
+        self.assertIn("SDM-VERIFY: FAIL", result)
+        suite.unlink()
+        self.assertIn("SDM-VERIFY: GAP", self.verify(ok=False))
+
     def test_review_target_resolves_sole_unmerged_branch_and_rejects_ambiguity(self):
         script = str(SKILL / "scripts/review-target.sh")
         # Commit the installed skill on main first, matching a real project after install.

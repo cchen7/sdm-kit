@@ -49,10 +49,11 @@ fi
 
 # 2 · A project test target owns the suite. Fall back to discovery if absent.
 add() { checks+=("$1|$2"); }
-if [ -f Makefile ]; then
-  for t in test lint build; do grep -Eq "^$t[[:space:]]*:" Makefile && add $t "make $t"; done
-fi
-if [[ ${checks[0]:-} != "test|make test" ]]; then
+# Match single/double-colon rules, never variable assignments such as test := ...
+has_target() { [ -f Makefile ] && grep -Eq "^$1[[:space:]]*:{1,2}([^:=]|$)" Makefile; }
+if has_target test; then
+  add test "make test"
+else
   # An explicit Shell suite owns its individual tests. Never sweep arbitrary product scripts.
   shell_suite=""
   for entry in tests/run.sh test/run.sh scripts/test.sh test.sh; do
@@ -117,6 +118,8 @@ if [[ ${checks[0]:-} != "test|make test" ]]; then
     break
   done
 fi
+for t in lint build; do has_target "$t" && add "$t" "make $t"; done
+
 # 3 · Run each check non-interactively (CI=true, no stdin) and keep the logs.
 i=0
 for c in "${checks[@]}"; do

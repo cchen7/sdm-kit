@@ -41,11 +41,17 @@ case $br in
       rc=1; phase=ISOLATE; next="Write $plan from the agreed 需求回执 and commit it as the branch's first commit"
     fi ;;
 esac
+tree=clean
+[ "$dirty" = 0 ] || tree="$dirty uncommitted change(s)"
+if ! bash "$SKILL/scripts/check-index.sh"; then
+  rc=1; tree=unknown
+  next="Inspect hidden changes and preserve the existing index before continuing."
+fi
 echo "SDM preflight"
 echo "  Branch:  $br${base:+   (base: $base)}"
 echo "  Commit:  $head"
 [ -n "${plan:-}" ] && echo "  Plan:    $plan${title:+   — $title}"
-echo "  Tree:    $([ "$dirty" = 0 ] && echo clean || echo "$dirty uncommitted change(s)")${ahead:+   · $ahead commit(s) on this branch}"
+echo "  Tree:    $tree${ahead:+   · $ahead commit(s) on this branch}"
 echo "  Phase:   $phase"
 echo "  Next:    $next"
 printf '%s' "$warns"

@@ -51,11 +51,21 @@ title_for() {
 }
 
 if [ "$#" -eq 1 ]; then
-  ref=$1
-  if git show-ref --verify --quiet "refs/heads/$ref"; then
-    ref=refs/heads/$ref
-  elif git show-ref --verify --quiet "refs/remotes/$ref"; then
-    ref=refs/remotes/$ref
+  # Never fall through to Git's short-name resolution, which can select a tag.
+  if [[ $1 == refs/heads/* || $1 == refs/remotes/* || $1 == HEAD ]]; then
+    ref=$1
+  elif git show-ref --verify --quiet "refs/heads/$1"; then
+    ref=refs/heads/$1
+  elif git show-ref --verify --quiet "refs/remotes/$1"; then
+    ref=refs/remotes/$1
+  elif git show-ref --verify --quiet "refs/remotes/origin/$1"; then
+    ref=refs/remotes/origin/$1
+  elif [[ $1 =~ ^[[:xdigit:]]{4,64}$ ]]; then
+    ref=$(git rev-parse --disambiguate="$1")
+    [[ $ref =~ ^([[:xdigit:]]{40}|[[:xdigit:]]{64})$ ]] || {
+      echo "SDM review: missing or ambiguous commit: $1" >&2; exit 1; }
+  else
+    echo "SDM review: unknown branch or commit: $1" >&2; exit 1
   fi
   branch=$(display_name "$ref")
   sha=$(git rev-parse -q --verify --end-of-options "$ref^{commit}") || { echo "SDM review: unknown branch or commit: $branch" >&2; exit 1; }

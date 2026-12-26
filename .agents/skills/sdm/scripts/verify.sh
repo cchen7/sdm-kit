@@ -9,20 +9,8 @@ checks=(); rows=(); warns=(); kinds=" "; fail=0
 # Pin the candidate before preflight. Checks may share a checkout with another session.
 sha=$(git rev-parse --verify 'HEAD^{commit}') || { echo "SDM-VERIFY: FAIL — no candidate commit"; exit 1; }
 branch=$(git symbolic-ref -q HEAD || echo detached)
-# Lowercase tags indicate assume-unchanged. S indicates skip-worktree. Check
-# gitlinks as well as files within populated submodules, without changing flags.
-index_is_visible() (
-  set -o pipefail
-  {
-    git ls-files -v || exit 1
-    if [ -f .gitmodules ]; then git -c submodule.active=. ls-files -v --recurse-submodules; fi
-  } | { LC_ALL=C grep -E '^[a-zS] ' >/dev/null; [ "$?" = 1 ]; }
-)
 candidate_status() {
-  if ! index_is_visible; then
-    echo "SDM: cannot validate the index. Check for assume-unchanged or skip-worktree entries with git ls-files -v and use a full checkout." >&2
-    return 1
-  fi
+  bash "$SKILL/scripts/check-index.sh" || return 1
   # Override repository ignore settings. Only CI may leave untracked setup outputs.
   if [ -n "${CI:-}" ]; then
     git --no-optional-locks status --porcelain --untracked-files=no --ignore-submodules=untracked

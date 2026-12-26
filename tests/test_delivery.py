@@ -137,6 +137,20 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("no direct commits on main", blocked)
         self.assertEqual(self.cmd("git", "rev-parse", "HEAD").strip(), self.base)
 
+    def test_remote_only_work_branch_wins_over_local_tag(self):
+        old = self.commit_candidate()
+        self.cmd("git", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "new candidate")
+        sha = self.cmd("git", "rev-parse", "HEAD").strip()
+        self.cmd("git", "update-ref", "refs/remotes/origin/feature/example", sha)
+        self.cmd("git", "branch", "-m", "feature/local")
+        self.cmd("git", "tag", "feature/example", old)
+        self.cmd("git", "tag", "tag-only", old)
+        script = str(SKILL / "scripts/review-target.sh")
+        for name in ("feature/example", "origin/feature/example", "refs/remotes/origin/feature/example",
+                     sha, sha[:12], "HEAD"):
+            self.assertIn(f"SHA={sha}\n", self.cmd("bash", script, name))
+        self.assertIn("unknown branch or commit", self.cmd("bash", script, "tag-only", ok=False))
+
     def test_ignored_submodule_edits_before_and_during_checks(self):
         # Build a real local submodule without a network clone or changing Git transport settings.
         self.cmd("git", "init", "-q", "-b", "main", "lib")
@@ -176,6 +190,10 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("SDM-VERIFY: FAIL", out)
         self.assertEqual(self.cmd("git", "status", "--porcelain"), "")
         before = (self.root / "AGENTS.md").read_bytes()
+        resume = self.cmd("bash", str(SKILL / "scripts/preflight.sh"), ok=False)
+        self.assertIn("Tree:    unknown", resume)
+        self.assertIn("assume-unchanged", resume)
+        self.assertNotIn("PREFLIGHT: OK", resume)
         self.assertIn("assume-unchanged", self.verify(ok=False))
         self.assertTrue(self.cmd("git", "ls-files", "-v", "AGENTS.md").startswith("h "))
         self.cmd("git", "update-index", "--no-assume-unchanged", "AGENTS.md")
@@ -356,7 +374,8 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("/clear", instructions)
         self.assertEqual(instructions.split("<!-- SDM:BEGIN")[1],
                          (KIT / "template/AGENTS.md").read_text().split("<!-- SDM:BEGIN")[1])
-        for rel in ("references/templates.md", "references/verification.md", "scripts/review-target.sh"):
+        for rel in ("references/templates.md", "references/verification.md", "scripts/review-target.sh",
+                    "scripts/check-index.sh"):
             self.assertEqual((self.root / SKILL / rel).read_bytes(), (KIT / SKILL / rel).read_bytes())
         self.assertEqual(self.cmd("git", "diff", "--cached", "--name-only"), "")
 

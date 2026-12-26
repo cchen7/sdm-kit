@@ -3,7 +3,7 @@
 Read before the first verify in a project, when verify fails or finds nothing, and when reviewing.
 
 ## What verify.sh does
-1. Pin the full commit ID and branch. Locally require preflight and a clean checkout. CI skips branch and hook prerequisites and tolerates untracked setup files. Both modes check tracked files, the index and checked-out submodules before and after checks, overriding submodule ignore settings. Verification refuses an index with `assume-unchanged` or `skip-worktree` entries because status can omit edits. For sparse checkouts use a separate full checkout. Preserve the user's index flags.
+1. Pin the full commit ID and branch. Locally require preflight and a clean checkout. CI skips branch and hook prerequisites and tolerates untracked setup files. Both modes check tracked files, the index and checked-out submodules before and after checks, overriding submodule ignore settings. Preflight and verification refuse an index with `assume-unchanged` or `skip-worktree` entries because status can omit edits. For sparse checkouts use a separate full checkout. Preserve the user's index flags.
 2. Discover the repo's own checks:
    - A root `Makefile` defining any of `test:` `lint:` `build:` → only those targets. Use this for multi-stack repos or unusual commands.
    - Otherwise every detected stack contributes:

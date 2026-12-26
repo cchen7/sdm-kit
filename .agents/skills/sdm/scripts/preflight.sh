@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SDM preflight — where am I in the lifecycle, and may I write code now? Read-only.
-# Exit 0 = on a work branch with a committed plan and the guard installed.
+# Small items keep their scope in the commit. Other items need a plan.
 root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "SDM: not a git repository. PM: run install.sh from the SDM kit."; exit 1; }
 cd "$root" || exit 1
 SKILL=.agents/skills/sdm; rc=0; warns=""
@@ -19,7 +19,7 @@ for h in pre-commit pre-push; do
 done
 [ -z "$(git ls-files | grep -vE '^(AGENTS\.md|CLAUDE\.md|\.gitignore|\.agents/|\.claude/|\.codex/|\.github/|docs/)' | head -n 1)" ] &&
   warn "no product code yet → the first work item is chore/bootstrap (references/templates.md#bootstrap)"
-re='^(feature|fix|chore|refactor|docs)/[a-z0-9][a-z0-9._-]*$'
+re='^(small|feature|fix|chore|refactor|docs)/[a-z0-9][a-z0-9._-]*$'
 case $br in
   main|master)
     rc=1; phase=PLAN; next="Confirm scope in a 需求回执; once authorized, git switch -c <type>/<id>"
@@ -28,24 +28,33 @@ case $br in
     rc=1; phase="-"; next="git switch <work-branch>   (review sessions don't need preflight)" ;;
   *)
     id=${br#*/}; plan=docs/work/$id/plan.md
-    [[ $br =~ $re ]] || warn "branch name should be <type>/<id> (type: feature|fix|chore|refactor|docs)"
-    if git cat-file -e "HEAD:$plan" 2>/dev/null; then
-      phase=IMPLEMENT; title=$(git show "HEAD:$plan" | head -n 1)
-      next=$(git log -1 --format=%B | sed -n 's/^Next:[[:space:]]*//p' | head -n 1)
-      [ -z "$next" ] && next="Implement within plan.md; commit checkpoints; when done run verify.sh"
-      if [ -n "$base" ]; then
-        ahead=$(git rev-list --count "$base..HEAD"); behind=$(git rev-list --count "HEAD..$base")
-        [ "$behind" != 0 ] && warn "$base has $behind newer commit(s) → git merge $base before integrating"
-      fi
+    [[ $br =~ $re ]] || warn "branch name should be <type>/<id>"
+    if [ -n "$base" ]; then
+      ahead=$(git rev-list --count "$base..HEAD"); behind=$(git rev-list --count "HEAD..$base")
+      [ "$behind" != 0 ] && warn "$base has $behind newer commit(s) → check before integrating"
+    fi
+    phase=IMPLEMENT
+    if [ "$(git cat-file -t "HEAD:$plan" 2>/dev/null)" = blob ]; then
+      title=$(git show "HEAD:$plan" | head -n 1)
+    elif [[ $br == small/* && $br =~ $re ]]; then
+      plan=@commit
+      [ "${ahead:-0}" = 0 ] || title=$(git log -1 --format=%s)
     else
-      rc=1; phase=ISOLATE; next="Write $plan from the agreed 需求回执 and commit it as the branch's first commit"
+      rc=1; phase=ISOLATE; next="Commit $plan before implementation"
+    fi
+    if [ "$phase" = IMPLEMENT ]; then
+      [ "${ahead:-0}" = 0 ] || next=$(git log -1 --format=%B | sed -n 's/^Next:[[:space:]]*//p' | head -n 1)
+      next=${next:-"Commit the scoped change and run verify.sh"}
     fi ;;
 esac
 tree=clean
 [ "$dirty" = 0 ] || tree="$dirty uncommitted change(s)"
-if ! bash "$SKILL/scripts/check-index.sh"; then
+if ! coverage=$(bash "$SKILL/scripts/check-index.sh"); then
   rc=1; tree=unknown
   next="Inspect hidden changes and preserve the existing index before continuing."
+elif [ "$coverage" = sparse ]; then
+  tree="sparse ($tree within visible paths)"
+  warn "Work only within the visible scope. Use a full checkout for complete verification."
 fi
 echo "SDM preflight"
 echo "  Branch:  $br${base:+   (base: $base)}"

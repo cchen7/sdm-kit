@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reinstall the project Git guards and the CLI skill and reviewer links.
+# Reinstall the project Git guards, CLI skill and reviewer entries.
 root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "SDM setup: not a git repository" >&2; exit 1; }
 cd "$root" || exit 1
 G=.agents/skills/sdm/hooks/guard.sh
@@ -61,20 +61,35 @@ else
   rc=1
 fi
 
-codex_reviewer=.codex/agents/sdm-reviewer.toml
-codex_target=../../.agents/skills/sdm/agents/sdm-reviewer.toml
-if [ -L .codex ] || [ -L .codex/agents ]; then
-  echo "SDM setup: use a project-local directory for .codex/agents." >&2
-  rc=1
-elif [ -L "$codex_reviewer" ] && [ "$(readlink "$codex_reviewer")" = "$codex_target" ] && [ -f "$codex_reviewer" ]; then
-  echo "SDM setup: Codex reviewer subagent link OK"
-elif [ -e "$codex_reviewer" ] || [ -L "$codex_reviewer" ]; then
-  echo "SDM setup: $codex_reviewer already exists and was not replaced. Use it or move it before installing the SDM link." >&2
-  rc=1
-elif [ -f .agents/skills/sdm/agents/sdm-reviewer.toml ] && mkdir -p .codex/agents && ln -s "$codex_target" "$codex_reviewer"; then
-  echo "SDM setup: linked $codex_reviewer → .agents/skills/sdm/agents/sdm-reviewer.toml"
-else
-  echo "SDM setup: could not link the Codex reviewer subagent." >&2
-  rc=1
-fi
+# Codex opens the role with no-follow at spawn time. The first line identifies an
+# unedited generated copy so upgrades never replace a project-owned role.
+install_codex_reviewer() {
+  local dest=.codex/agents/sdm-reviewer.toml src=.agents/skills/sdm/agents/sdm-reviewer.toml
+  local marker='# SDM generated reviewer ' hash old tmp
+  if [ -L .codex ] || [ -L .codex/agents ] || [ -L "$src" ] || [ ! -f "$src" ]; then
+    echo "SDM setup: expected project-local .codex/agents and a regular $src." >&2
+    return 1
+  fi
+  hash=$(git hash-object --no-filters "$src") || return 1
+  if [ -L "$dest" ] && [ "$(readlink "$dest")" = "../../$src" ]; then
+    echo "SDM setup: migrating the legacy Codex reviewer link"
+  elif [ -f "$dest" ] && [ ! -L "$dest" ] &&
+       old=$(tail -n +2 "$dest" | git hash-object --stdin) &&
+       [ "$(head -n 1 "$dest")" = "$marker$old" ]; then
+    [ "$hash" != "$old" ] || { echo "SDM setup: Codex reviewer OK"; return 0; }
+  elif [ -e "$dest" ] || [ -L "$dest" ]; then
+    echo "SDM setup: $dest already exists and was not replaced. Preserve local edits before installing the SDM copy." >&2
+    return 1
+  fi
+  mkdir -p .codex/agents || return 1
+  tmp=$(mktemp "$dest.XXXXXX") || return 1
+  if { printf '%s%s\n' "$marker" "$hash" && cat "$src"; } > "$tmp" && mv -f "$tmp" "$dest"; then
+    echo "SDM setup: installed $dest"
+  else
+    rm -f "$tmp"
+    echo "SDM setup: could not install $dest." >&2
+    return 1
+  fi
+}
+install_codex_reviewer || rc=1
 exit "$rc"

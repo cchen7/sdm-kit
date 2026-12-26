@@ -107,5 +107,6 @@ cat <<'NEXT'
 
 SDM 已就绪。在目标项目打开 Codex、Claude Code 或 GitHub Copilot CLI（单窗口或双窗口均可）。
 新项目：按 SDM 流程，先做 bootstrap：<一句话描述你的产品>（或 /sdm bootstrap：<一句话描述你的产品>）
-已有项目：按 SDM 流程：<需求>（或 /sdm <需求>）
+先讨论：先出方案，<需求>（确认后说“开工”）
+直接执行：请实现 <需求> 并验证 <预期结果>
 NEXT

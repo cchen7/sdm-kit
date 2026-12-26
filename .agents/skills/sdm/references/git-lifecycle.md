@@ -1,55 +1,50 @@
-# Git lifecycle (SDM)
+# Git lifecycle
 
-Read when isolating, integrating or cleaning up, and before any git operation that feels risky.
+## Start or resume
 
-## Invariants
-- `main` changes only by merging a verified, PM-accepted work branch. The guard hook blocks plain commits on main/master and pushes to an existing remote main/master; GitHub branch protection enforces the same server-side where enabled.
-- One work item = one branch `<type>/<id>` = one PR = one folder `docs/work/<id>/`.
-- Bring main into your branch by merging (`git merge main`), not rebasing: no history rewriting, no force-push.
+One work item has one work branch, one `docs/work/<id>/` directory and at most one PR. Use the project's main or master branch. Commands below use main. Keep recovery independent of the chat window.
 
-## Mode
-GitHub mode when `origin` points to GitHub and `gh auth status` succeeds; otherwise local mode. Unsure → ask the PM.
+1. Inspect `git status --short --branch`, staged and unstaged diffs, the current plan and recent commits. If resuming the same goal, stay on its branch. For a new item, make sure switching will preserve existing work. Avoid moving user edits, implicit stashes and bulk staging. If necessary use an authorized separate checkout or resolve ownership with the user.
+2. Start from the current base. On a clean checkout, `git switch main`, then `git pull --ff-only` when tracking a remote and synchronization is appropriate. Stop on divergent history. Use `git switch -c <type>/<id>` with type feature, fix, chore, refactor or docs and a short kebab-case id unused under docs/work/.
+3. Commit only the [plan](templates.md) as the branch's first commit. Check the staged diff first. If other work is already staged, keep it out of every commit. Run `bash .agents/skills/sdm/scripts/preflight.sh`. For a fresh clone, restore missing project links and guards with `bash .agents/skills/sdm/scripts/setup.sh` within installation authority. Preserve custom hooks and respect sandbox limits.
+4. Commit coherent steps as `<type>: <what changed>`. Include `Next: <remaining work>` in the body when interrupted. Use `git merge main` on the work branch to reconcile changes when necessary. Resolve conflicts there, preserving others' work. Avoid rewriting published history.
 
-## Start a work item
-    git switch main
-    git pull --ff-only                  # GitHub mode
-    git switch -c feature/<id>          # or fix/ chore/ refactor/ docs/
-    # write docs/work/<id>/plan.md, then
-    git add docs/work/<id>/plan.md && git commit -m "docs: plan for <id>"
+## Handoff
 
-## Checkpoints
-Message `<type>: <what changed>`. Stopping mid-way: add a body line `Next: <what remains>`; preflight shows it to the next session.
+Use local mode unless publication to the intended repository is authorized. A configured remote or authenticated CLI establishes capability only. Share the first reviewable commit, scope, evidence, gaps and next owner in chat or an authorized draft PR. Keep independent work moving while awaiting decisions.
 
-## Integrate: GitHub mode
-1. At the first reviewable checkpoint, when publishing is authorized, `git push -u origin HEAD` (or `git push origin HEAD` if a CLI sandbox keeps `.git/config` read-only; if `-u` prints `could not write config file` after transferring objects, the remote branch is already up) and open a draft with `gh pr create --draft --base main --title "<type>: <标题>" --body-file <file>`. Use this same PR for the final 验收包. Without push authorization, share the local commit range.
-2. Record the reviewed full head SHA and the target base SHA. If the base advances across a shared manifest, migration or user path, verify the combined tree and record its tree ID before merging.
-3. `gh pr checks --watch` — red CI = not done.
-4. Review findings arrive as PR comments: fix, re-verify, push, update the body (`gh pr edit --body-file <file>`).
-5. After acceptance and merge authorization, mark the draft ready if needed, then use `gh pr merge <PR> --merge --match-head-commit "$REVIEWED_HEAD"` (omit the strategy for a merge queue). Use the full SHA from the review. A mismatch requires review of the new head. Wait for the PR to be merged; verify the merge commit and, when a combined tree was tested, compare tree IDs. Only then sync main and clean up the merged branch.
+Before integration, compare `review-target.sh` with verification and the independent review. `BASE` is the merge base and `BASE_TIP` the selected target commit. If the target has advanced, inspect the combined changes, retest the combined tree and record its tree ID where paths interact. A new work head needs fresh verification and review. Obtain acceptance and merge authority for the candidate.
 
-## Integrate: local mode
-1. Keep scope, evidence and next owner in the shared plan; the Git ID of the handoff commit identifies a local candidate without writing its SHA into itself. Send the 验收包 in chat. Record findings in `docs/work/<id>/review.md` together with any fixes; put the final verdict and reviewed SHA in the merge message.
-2. After the PM says 合并 (message file: first line `Merge <branch>: <标题>`, then the 验收包):
+### GitHub
 
-       # Set WORK_BRANCH and REVIEWED_HEAD from the handoff; MESSAGE_FILE is the acceptance note.
-       if [ "$(git rev-parse "$WORK_BRANCH")" = "$REVIEWED_HEAD" ]; then
-         git switch main && git merge --no-ff "$REVIEWED_HEAD" -F "$MESSAGE_FILE"
-       else
-         echo "Branch changed; review the new head before merging."
-       fi
+1. When authorized, push the work branch (`git push origin HEAD`) and open a draft via `gh pr create --draft --base main --title "<type>: <标题>" --body-file <file>`. Keep the same PR for fixes and the final 验收包. Do not send local logs, private data or review comments beyond the authorized scope.
+2. Check the actual PR head and target. Run `gh pr checks --watch`. Resolve failures and blocking findings. Update the published evidence after each verified change within authorization.
+3. After acceptance and merge authorization, mark the draft ready if needed. Use `gh pr merge <PR> --merge --match-head-commit "$REVIEWED_HEAD"` with the full SHA (omit the strategy for a merge queue). On mismatch review the new head. Wait for the merge, verify what landed and compare any tested tree ID before syncing locally.
 
-   Verify the merge commit and any tested combined tree before removing the merged branch. Merge commits are allowed on main; plain commits are not.
-3. Conflict: `git merge --abort`, `git switch <type>/<id>`, `git merge main`, resolve there, re-verify, retry.
+### Local
 
-## After the merge
-Stop any background preview server started for acceptance. Tell the PM the item is done and suggest `/clear` (in a single TUI window) or a new chat for the next one. The PR (or merge commit), plan.md and the commits are the permanent record. A grant to merge covers that action and scope; it does not grant permission to publish a release or send a different artifact. Carry forward still-valid grants without asking again.
+Keep the final verdict and reviewed SHA in the merge message with the 验收包. The developer may record findings alongside their fixes in `docs/work/<id>/review.md`. Keep review-only output out of the working tree.
 
-## Ask the PM first
-Any `push --force`, `reset --hard`, rebase of pushed commits, `branch -D`, `clean -fdx`, discarding uncommitted work (`checkout -- .`, `restore .`, `stash drop`), history rewriting, deleting tags, releases or remote branches you didn't create, changing remotes, hooks or git config.
+    # Set WORK_BRANCH, REVIEWED_HEAD and BASE_TIP from the checked handoff.
+    # MESSAGE_FILE contains the approved merge message outside the checkout.
+    if [ -z "$(git status --porcelain)" ] &&
+       [ "$(git rev-parse --verify "$WORK_BRANCH^{commit}")" = "$REVIEWED_HEAD" ] &&
+       [ "$(git rev-parse --verify main)" = "$BASE_TIP" ]; then
+      git switch main && git merge --no-ff "$REVIEWED_HEAD" -F "$MESSAGE_FILE"
+    else
+      echo "Recheck the checkout, work head and target before merging."
+    fi
 
-## Harness notes
-- **Single TUI vs dual window**: Both workflows preserve `1 work item = 1 chat`. In a single TUI window, use `/clear` (Codex, Claude Code, Copilot CLI; or `/new` in Codex and Copilot CLI) between work items, delegate `评审` to the isolated `sdm-reviewer` subagent (`.codex/agents/sdm-reviewer.toml` for Codex, `.claude/agents/sdm-reviewer.md` for Claude Code and Copilot CLI), and support manual acceptance via background preview tasks (`/ps` and `/stop` in Codex; `/tasks` in Copilot CLI) or in-TUI shell escapes (`!<cmd>` in Codex, Claude Code and Copilot CLI; lone `$` → `exit` in Copilot CLI). In dual-window mode, code in window 1 and run read-only `评审` in window 2 (even across different CLIs).
-- **Codex CLI**: default sandbox keeps `.git`, `.agents` and `.codex` read-only, so branch, commit, merge and `setup.sh` need escalated approval with a one-line justification; never work around the sandbox. Project roles in `.codex/agents/` load once the repository is trusted; when spawning `sdm-reviewer`, always pass `agent_type="sdm-reviewer"` and `fork_turns="none"` (`fork_context=false`) because Codex `spawn_agent` inherits parent history (`fork_turns="all"`) by default. To use a distinct reviewer model, set `default_subagent_model` under `[agents]` in `~/.codex/config.toml` or pass `model` on user request.
-- **GitHub Copilot CLI**: `/sandbox` allows commits and `git push origin HEAD`, but keeps `.git/hooks`, `.git/config`, repo settings files and (once linked worktrees exist) `.git/worktrees` read-only (`!<cmd>` also runs inside `/sandbox` when sandboxing is on). Request unsandboxed command approval — or have the PM run `setup.sh` in an external shell or after disabling `/sandbox` for the session — when installing hooks, adding remotes or creating review worktrees, and prefer `git push origin HEAD` over `git push -u`. The skill is also available as `/sdm`. `CLAUDE.md` (`@AGENTS.md`) is retained for Claude Code; in Copilot CLI, keep `AGENTS.md` concise or toggle duplicate instruction files via `/instructions`, and use `/subagents` to configure a distinct reviewer model if desired.
-- **Worktrees**: optional in v1. If your harness makes one per task (e.g. Claude Code `--worktree`), keep one per work item and remove it after merge. Avoid them in Codex on Linux/WSL: commits fail inside linked worktrees.
-- **Hook managers**: tools that take over git hooks (husky, pre-commit, lefthook) displace the SDM guard and preflight will fail. Don't add one without the PM's approval.
+Check the resulting parents, tree and relevant behavior. On conflict, abort only a merge you started on a clean checkout, reconcile on the work branch and repeat verification and review.
+
+## Cleanup and permissions
+
+Stop only previews started for the item. Clean up only authorized, fully merged branches after verifying the result. Use a fresh chat or `/clear` if useful. Never infer permission for a release, destructive cleanup, force-push, rebase of published commits, discarding changes or altering remotes, hooks or configuration.
+
+## CLI capabilities
+
+Check the installed harness, project trust and effective permissions. Avoid hard-coded models and global settings. Use one developer session plus a fresh reviewer, or two consoles sharing the same objects. Do not run two writers in one checkout.
+
+- [Codex](https://developers.openai.com/codex/subagents) loads `.codex/agents/sdm-reviewer.toml` in supported trusted projects. The role requests a read-only filesystem. Use a fresh context (`fork_turns="none"` where available). Respect protected paths and request only the permissions needed for authorized development operations.
+- [Claude Code](https://code.claude.com/docs/en/sub-agents) and [Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) share `.claude/agents/sdm-reviewer.md`. Use a fresh subagent without coding history. The tool list retains Read and Bash for Git inspection. Bash can write, so the prompt and tool list alone do not enforce a read-only filesystem. Use a read-only environment when strict enforcement is required. Check for a higher-priority role of the same name.
+- If the role, fresh context or required restrictions are unavailable, use a clean independent console with the right permissions. Report any remaining verification gap.

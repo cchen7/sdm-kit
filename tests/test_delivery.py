@@ -252,7 +252,24 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("sdm-reviewer", instructions)
         self.assertIn('fork_turns="none"', instructions)
         self.assertIn("/clear", instructions)
+        self.assertEqual(instructions.split("<!-- SDM:BEGIN")[1],
+                         (KIT / "template/AGENTS.md").read_text().split("<!-- SDM:BEGIN")[1])
+        for rel in ("references/templates.md", "references/verification.md", "scripts/base-ref.sh"):
+            self.assertEqual((self.root / SKILL / rel).read_bytes(), (KIT / SKILL / rel).read_bytes())
         self.assertEqual(self.cmd("git", "diff", "--cached", "--name-only"), "")
+
+    def test_installed_reviewers_share_one_report_only_contract(self):
+        codex = (self.root / ".codex/agents/sdm-reviewer.toml").read_text()
+        shared = (self.root / ".claude/agents/sdm-reviewer.md").read_text()
+        self.assertIn('sandbox_mode = "read-only"', codex)
+        self.assertIn("tools: [Read, Bash]", shared.split("---")[1])
+        prompt = shared.split("---", 2)[2].strip()
+        self.assertEqual(codex.split("'''")[1].strip(), prompt)
+        self.assertIn("in chat only", prompt)
+        self.assertIn("references/verification.md", prompt)
+        checklist = (self.root / SKILL / "references/verification.md").read_text().split("## Review\n")[1]
+        for write_command in ("git worktree add", "git worktree remove", "gh pr comment"):
+            self.assertNotIn(write_command, prompt + checklist)
 
     def test_empty_repo_install_commits_all_links_and_protects_existing_reviewer(self):
         with tempfile.TemporaryDirectory() as empty_dir:

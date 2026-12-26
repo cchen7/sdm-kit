@@ -3,7 +3,7 @@
 Read before the first verify in a project, when verify fails or finds nothing, and when reviewing.
 
 ## What verify.sh does
-1. Gate (skipped in CI): preflight passes and the working tree is clean, so the evidence belongs to a commit.
+1. Pin the full commit ID and branch. Locally require preflight and a clean checkout. CI skips branch and hook prerequisites and tolerates untracked setup files. Both modes require clean tracked files and index.
 2. Discover the repo's own checks:
    - A root `Makefile` defining any of `test:` `lint:` `build:` → only those targets. Use this for multi-stack repos or unusual commands.
    - Otherwise every detected stack contributes:
@@ -16,13 +16,15 @@ Read before the first verify in a project, when verify fails or finds nothing, a
    - No test command → FAIL. A detected test runner that is unavailable or exits unsuccessfully also fails verification. Missing optional lint/build is reported, not fatal.
 3. Run each check with `CI=true` and no stdin (no watch modes); print the tail of any failure; full logs go to a temp folder.
 4. When a comparison base is available, scan its merge base with HEAD: referee changes (AGENTS.md, sdm files, CI, Makefile, check scripts and configs), deleted tests, added skip/only markers and lint suppressions, size (> 30 files or > 1000 changed lines, lockfiles excluded).
-5. Print the EVIDENCE block, including whether the diff scan ran. Exit 0 only if every configured check passed. Locally the base defaults to main/master. In CI or a detached review use `SDM_BASE_SHA=<full base commit>` with both histories available; an explicit invalid or unreachable base fails. Without a base, CI reports the scan was skipped. Record a separate comparison before concluding checks were not weakened.
+5. Recheck the branch, HEAD and checkout before printing EVIDENCE. A changed candidate fails even if all commands passed. Local non-ignored untracked files count as changes. These start/end checks cannot detect edits that are undone during a run. Keep other writers out of the checkout during verification.
 
-Fresh means: run in this session, on the current HEAD. Any commit after verify → run it again.
+Preflight, local verification and review use `scripts/base-ref.sh`. It selects main/master, preferring its locally known origin ref when strictly ahead, and falls back to origin/main or origin/master. It never fetches. The comparison starts at the merge base (`BASE`). The selected branch tip (`BASE_TIP`) can be newer. In CI use `SDM_BASE_SHA=<full base commit>` with both histories available. An invalid explicit base fails. Without a comparison base the scan is marked NOT RUN. Record a separate comparison before concluding checks were preserved.
+
+Match the complete evidence range to review-target.sh. Any new commit requires fresh verification. CI may exercise a synthetic merge commit. Record the exact commit tested and the PR head separately. Reconcile the difference before integration.
 
 ## When verify fails or finds nothing
 - Read the failing log and fix the cause, not the check.
-- Dependencies missing locally: install them the project's normal way, then re-run.
+- For missing dependencies, check the project's toolchain and existing isolated environments. Use only authorized setup steps. Report skipped tests and unavailable runtimes explicitly, even when the suite exits successfully.
 - No discovered test entry: inspect the project's instructions and CI. Reuse existing commands via a thin root Makefile (e.g. `test:` invokes the documented package and tool suites). List checks needing a desktop or special host separately. Bootstrap a runner only if the project actually has no tests.
 - Tests must run from a fresh clone: put dependency installation in the CI workflow (or a `make setup` target, which the workflow calls), and keep build outputs in `.gitignore`.
 
@@ -35,17 +37,21 @@ For each criterion in plan.md, record the candidate or artifact, evidence source
 For unattended desktop QA, verify the test process and isolated data location before interacting. If a tool might start the ordinary app or the target cannot be confirmed, leave that case blocked. Separate fixture-based checks from actual input; a PM grant does not change host permissions.
 
 ## Review
-Goal: an independent check of one pinned commit against plan.md — not a rewrite, not style preferences. Run it either in a **second terminal window** (dedicated review console, optionally another CLI) or inside a **single TUI window via an isolated `sdm-reviewer` subagent** (fresh context receiving only `BRANCH`, `SHA`, `BASE`, `PLAN` and delivery mode — never self-reviewed in the coding conversation; in Codex pass `agent_type="sdm-reviewer"` with `fork_turns="none"` / `fork_context=false`; configurable to a different model via `~/.codex/config.toml` `[agents]`, `/subagents` in Copilot CLI, or agent config).
-1. Pin: run `bash .agents/skills/sdm/scripts/review-target.sh [branch]` to resolve `BRANCH`, `SHA`, `BASE` and `PLAN`. When the PM says only "评审", it automatically selects the sole unmerged work branch; if multiple unmerged branches exist, ask the PM which item to review using their plan titles rather than raw Git branch names.
-2. Read through git objects only: `git diff $BASE $SHA`, `git show $SHA:<path>`, `git log $BASE..$SHA`. Never checkout, switch, stash, reset, commit or edit product files: a dev session may share this working copy.
-3. Check, in order:
-   - Scope: every change traces to plan.md; flag unrelated changes.
-   - For persistence, permissions, privacy or accounting, derive a counterexample from the user promise before reading the developer's tests. Write the input and expected result, then try it on the pinned candidate: for example, a replayed cumulative total must not add the same calls again, including after an upgrade. Have the developer keep regressions as tests and independently verify the fix.
-   - Acceptance: each criterion has convincing evidence; proposed demo steps alone are not a pass.
-   - Referee: changes to tests, checks, CI, hooks, sdm files or AGENTS.md are justified; nothing is weakened.
-   - Risks: likely bugs, security or privacy issues, data loss, unhandled errors on user paths.
-   - Honesty: the 验收包 matches the diff and the evidence.
-4. Optional, recommended in local mode — run the checks yourself on the pinned commit in a throwaway worktree: `git worktree add --detach <tmp> $SHA`, install dependencies there, `CI=true SDM_BASE_SHA="$BASE" bash .agents/skills/sdm/scripts/verify.sh`, then `git worktree remove --force <tmp>`. If a CLI sandbox locks `.git/worktrees` or `.git` read-only, skip the worktree run rather than touching the working tree, and note that automated checks were verified from the recorded `verify.sh` / CI evidence.
-5. Report in Chinese, product language first: verdict 可以验收 / 需修改; findings graded 必须改 / 建议改 / 可忽略, each with a plain-language explanation (plus `file:line` for the developer); put the pinned `BRANCH` and `SHA` on a reference line at the bottom.
-6. Record head, base, verdict, open findings and who acts next in the shared handoff. If separately authorized to fix a critical finding yourself, hand that fix to another reviewer.
-7. Deliver: GitHub mode → `gh pr comment <PR> --body-file <file>`. Local mode → append a section `## Review @<SHA>` to `docs/work/<id>/review.md` — the only file you may write. When running as a subagent in a single TUI window, also return the full report verbatim so the parent chat displays it to the PM.
+
+Use a fresh reviewer or an independent console. Inspect one pinned candidate against the user's promise. The reviewer returns a report in chat only. No edits, staging, commits, checkouts, stashes, worktrees, installs, execution of candidate code or publication. If extra testing is necessary, specify the case for an authorized developer to run in isolation.
+
+1. Use the supplied `BRANCH`, full `SHA`, `BASE` and `PLAN`. Otherwise run the trusted installed `bash .agents/skills/sdm/scripts/review-target.sh [branch-or-commit]` once. With multiple candidates, present the plan titles. Missing or ambiguous evidence must be identified. Never evaluate script output as shell input.
+2. Check that the supplied commits exist and the plan is readable at the pinned SHA. Inspect Git objects even if the checkout is on another branch. Commands below use the resolved values.
+
+       git rev-parse --verify "$SHA^{commit}"
+       git rev-parse --verify "$BASE^{commit}"
+       git merge-base --is-ancestor "$BASE" "$SHA"
+       git show "$SHA:$PLAN"
+       git diff --no-ext-diff --no-textconv --stat "$BASE" "$SHA"
+       git log --oneline "$BASE..$SHA"
+
+3. Before reading the developer's tests, derive a counterexample from any important persistence, permissions, privacy or accounting promise. For example, replaying a cumulative total after an upgrade must not double-count earlier calls. Trace the input and expected outcome through the pinned implementation with `git diff --no-ext-diff --no-textconv "$BASE" "$SHA"` and `git show "$SHA:<path>"`. Distinguish static reasoning from execution.
+4. Check scope, user-path errors, privacy, data loss and the evidence for each criterion. Inspect changes to tests, CI, hooks, SDM and project rules. Unexplained weakening is a 必须改. Flag missing or mismatched results. A proposed demo alone proves nothing.
+5. Give a verdict (可以验收 / 需修改 / 证据不足), concrete impact and findings by severity (必须改 / 建议改 / 可忽略) with `file:line`. List untested cases and next owner. End with BRANCH, full BASE and SHA. Never imply you ran the checks yourself.
+
+The developer relays the report unchanged, records fixes with their tests, and obtains a fresh verdict on a changed candidate. Keep the final verdict in chat, an authorized PR or the merge message. Committing a report alone would change the reviewed SHA.

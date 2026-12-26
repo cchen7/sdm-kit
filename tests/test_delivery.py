@@ -103,6 +103,46 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("committed plan", out)
         self.assertNotIn("SHA=", out)
 
+    def test_small_change_from_branch_to_review_without_a_plan(self):
+        scripts = SKILL / "scripts"
+        # Put the installation and a real check on the base before starting the item.
+        self.cmd("git", "switch", "-q", "main")
+        self.write("test.sh", "#!/bin/sh\ngrep -q Login label\n", 0o755)
+        self.write("label", "Submit\n")
+        self.cmd("git", "add", ".")
+        self.cmd("git", "-c", "commit.gpgsign=false", "commit", "--no-verify", "-qm", "install")
+        pre = str(scripts / "preflight.sh")
+        verify = str(scripts / "verify.sh")
+        review = str(scripts / "review-target.sh")
+        self.assertIn("NOT READY", self.cmd("bash", pre, ok=False))
+        self.cmd("git", "switch", "-qc", "fix/label")
+        self.assertIn("plan.md", self.cmd("bash", pre, ok=False))
+        self.cmd("git", "switch", "-qc", "small/label")
+        self.assertIn("PREFLIGHT: OK", self.cmd("bash", pre))
+        self.assertIn("no candidate", self.cmd("bash", verify, ok=False))
+        self.write("label", "Login\n")
+        self.assertIn("uncommitted changes", self.cmd("bash", verify, ok=False))
+        self.cmd("git", "add", "label")
+        self.cmd("git", "-c", "commit.gpgsign=false", "commit", "-qm", "fix: clarify login label")
+        sha = self.cmd("git", "rev-parse", "HEAD").strip()
+        self.assertIn("fix: clarify login label", self.cmd("bash", pre))
+        self.assertIn("SDM-VERIFY: PASS", self.cmd("bash", verify))
+        self.assertFalse((self.root / "docs/work/label/plan.md").exists())
+        self.cmd("git", "switch", "-q", "main")
+        for args in ((), ("small/label",), (sha,)):
+            target = self.cmd("bash", review, *args)
+            self.assertIn(f"SHA={sha}\n", target)
+            self.assertIn("PLAN=@commit\n", target)
+            self.assertIn("TITLE=fix: clarify login label\n", target)
+        self.assertEqual(self.cmd("git", "status", "--porcelain"), "")
+        # If the item grows, the new plan takes precedence on the same branch.
+        self.cmd("git", "switch", "-q", "small/label")
+        self.write("docs/work/label/plan.md", "# Expand sign-in flow\n")
+        self.cmd("git", "add", "docs/work/label/plan.md")
+        self.cmd("git", "-c", "commit.gpgsign=false", "commit", "-qm", "expand scope")
+        self.assertIn("docs/work/label/plan.md", self.cmd("bash", pre))
+        self.assertIn("PLAN=docs/work/label/plan.md", self.cmd("bash", review))
+
     def test_trusted_review_resolver_ignores_candidate_scripts(self):
         sha = self.commit_candidate()
         for name in ("review-target.sh", "base-ref.sh"):
@@ -209,6 +249,23 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn(f"Diff scan: compared {self.base}..{sha}", evidence)
         self.assertIn("HEAD changed", evidence)
         self.assertIn("SDM-VERIFY: FAIL", evidence)
+
+    def test_sparse_checkout_limits_evidence_without_blocking_visible_work(self):
+        self.write("omitted/other.txt", "outside this item\n")
+        self.commit_candidate()
+        self.cmd("git", "sparse-checkout", "set", "--cone", ".agents", ".claude", ".codex", "docs")
+        self.assertFalse((self.root / "omitted/other.txt").exists())
+        pre = self.cmd("bash", str(SKILL / "scripts/preflight.sh"))
+        self.assertIn("sparse", pre)
+        self.assertIn("PREFLIGHT: OK", pre)
+        check = str(SKILL / "scripts/verify.sh")
+        result = self.cmd("bash", check, ok=False)
+        self.assertIn("PASS  test", result)
+        self.assertIn("sparse", result)
+        self.assertIn("SDM-VERIFY: GAP", result)
+        self.cmd("git", "update-index", "--assume-unchanged", "AGENTS.md")
+        self.assertIn("assume-unchanged", self.cmd("bash", check, ok=False))
+        self.assertFalse((self.root / "omitted/other.txt").exists())
 
     def test_verification_rejects_branch_switch_at_same_commit(self):
         sha = self.commit_candidate("git switch -qc feature/other\n")
@@ -370,8 +427,9 @@ class DeliveryTests(unittest.TestCase):
         self.assertTrue(instructions.startswith("Project-owned instructions.\n"))
         self.assertEqual(instructions.count("<!-- SDM:BEGIN"), 1)
         self.assertIn("sdm-reviewer", instructions)
-        self.assertIn('fork_turns="none"', instructions)
-        self.assertIn("/clear", instructions)
+        self.assertIn("small/<id>", instructions)
+        self.assertIn('fork_turns="none"', skill.read_text())
+        self.assertIn("/clear", skill.read_text())
         self.assertEqual(instructions.split("<!-- SDM:BEGIN")[1],
                          (KIT / "template/AGENTS.md").read_text().split("<!-- SDM:BEGIN")[1])
         for rel in ("references/templates.md", "references/verification.md", "scripts/review-target.sh",
@@ -386,6 +444,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("tools: [Read, Bash]", shared.split("---")[1])
         prompt = shared.split("---", 2)[2].strip()
         self.assertEqual(codex.split("'''")[1].strip(), prompt)
+        self.assertIn("PLAN=@commit", prompt)
         self.assertIn("in chat only", prompt)
         self.assertIn("references/verification.md", prompt)
         checklist = (self.root / SKILL / "references/verification.md").read_text().split("## Review\n")[1]
@@ -476,7 +535,22 @@ class DeliveryTests(unittest.TestCase):
 
     def test_existing_unknown_runner_is_not_silently_accepted(self):
         (self.root / "custom-test.sh").write_text("exit 0\n")
-        self.assertIn("no supported test entry point", self.verify(ok=False))
+        result = self.verify(ok=False, SDM_BASE_SHA=self.base)
+        self.assertIn("no supported test entry point", result)
+        self.assertIn("Diff scan: compared", result)
+        self.assertIn("SDM-VERIFY: GAP", result)
+        self.assertNotIn("SDM-VERIFY: PASS", result)
+        self.write("Makefile", "lint:\n\t@exit 1\n")
+        self.assertIn("SDM-VERIFY: FAIL", self.verify(ok=False))
+
+    def test_makefile_without_test_keeps_project_checks_and_discovers_suite(self):
+        self.write("Makefile", "lint:\n\t@true\n")
+        self.write("test.sh", "#!/bin/sh\nexit 1\n", 0o755)
+        result = self.verify(ok=False)
+        self.assertIn("PASS  lint   make lint", result)
+        self.assertIn("FAIL  test   ./test.sh", result)
+        self.write("test.sh", "#!/bin/sh\nexit 0\n", 0o755)
+        self.assertIn("SDM-VERIFY: PASS", self.verify())
 
     def test_review_target_resolves_sole_unmerged_branch_and_rejects_ambiguity(self):
         script = str(SKILL / "scripts/review-target.sh")

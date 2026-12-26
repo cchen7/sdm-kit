@@ -1,59 +1,28 @@
-# Bootstrap and handoff templates
-
-Adapt the wording and length to the user and task. Keep decisions and evidence easy to find.
+# Optional handoff formats
 
 ## Bootstrap
 
-For a new project without code or tests, start with `chore/bootstrap`. Confirm the first user action and constraints that affect the design (device, local or shared use, accounts, stored data). Choose a mainstream stack the project can verify unless the user specified one. Mention it in the receipt. Create the skeleton and test, lint and build entries, add required setup to the project CI workflow, and fill in the Project section of AGENTS.md. For existing projects reuse documented checks via [verification](verification.md).
+For a new product, confirm the first user action and practical constraints. Choose an appropriate stack unless specified. Use `chore/bootstrap` to add the skeleton, meaningful checks, CI setup and short Project instructions. Reuse [existing checks](verification.md) in established projects.
 
 ## 需求回执
 
-> **目标**　用户要完成什么
->
-> **范围与边界**　本次包含什么，哪些保持原样
->
-> **验收**　用什么输入或操作，能观察到什么结果
->
-> **待决定**　仅列影响结果的选项、代价与建议
+State the goal, boundaries, observable result and any decision that affects the outcome. Wait for “开工” only when a proposal needs approval. For 进度 give stage, completed work, next step and pending decisions.
 
-If the user asked for a proposal first, invite them to say “开工”. Otherwise proceed within the granted scope.
+## Small change
 
-## docs/work/<id>/plan.md
+    fix: show 登录 on the sign-in button
 
-    # <标题>
-    分支 <type>/<id> · 创建 YYYY-MM-DD
+    Only the label changes. Clicking it still signs the user in.
 
-    ## 目标与范围
-    <目标、包含项、排除项和重要约束>
+Keep the brief in Git. Report observed results separately, e.g. “按钮已改成‘登录’，试用账号登录成功，未测移动端。”
 
-    ## 验收与验证
-    - [ ] <用户动作或输入> → <预期结果> · <自动或实际操作的验证方法>
-    - 首次演示（如需产品取舍） <代表性输入和最早可试的路径>
-    - 自动检查 verify.sh 和项目要求的其他检查
+## Short plan
 
-    ## 决定与交接（按需）
-    - <日期> <已确认的变更或取舍>
-    - <里程碑> <已验证的结果、缺口、下一步及负责人>
-
-Use the containing commit to identify a local handoff. Keep secrets, private links and raw user data out of durable records.
+    # <目标>
+    范围与边界　<包含与不包含的行为>
+    验收　<用户动作或输入、预期结果与验证方法>
+    风险和回退（高风险必填）　<影响、确认事项、如何恢复>
 
 ## 验收包
 
-    ## <标题和用户可见的结果>
-    **怎么试**　<可直接执行的操作和预期结果>
-    **验收结果**
-    - <标准> — <通过 / 失败 / 受阻 / 未测> · <实测方式和结果>
-    **风险与缺口**　<警告、跳过项、未验证部分及影响>
-    **本版接受的缺口**　<谁、哪个版本、何时补验>
-    **假设与顺带发现**　<可调整的选择、未处理的范围外发现>
-
-    <details>
-    <summary>验证证据与版本</summary>
-
-    - 计划 `docs/work/<id>/plan.md`，分支 `<branch>`
-    - 比较起点 `<BASE>`，目标分支提交 `<BASE_TIP>`，候选 `<SHA>`
-    - <verify.sh EVIDENCE，标注删去的敏感信息，另列 CI 实际测试的提交>
-
-    </details>
-
-For a CLI, offer a sample run or a command usable in the current terminal. For a web app, start a local preview when feasible and authorized, check it and share its URL. Track only processes you started. Keep evidence in chat unless publication is authorized.
+Lead with what changed and how to try it. For each criterion give the actual outcome, evidence and gaps. Include consequential assumptions, warnings and any explicitly accepted exception. Attach the plan or commit brief, base/head and redacted verification evidence for handoff. Keep private data out of commits and PRs.

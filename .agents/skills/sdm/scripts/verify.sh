@@ -1,29 +1,30 @@
 #!/usr/bin/env bash
 # SDM verify — run the repo's configured checks and print candidate evidence.
-# Usage: bash .agents/skills/sdm/scripts/verify.sh   Exit 0 = PASS.   Details: references/verification.md
+# Exit 0 = PASS, 1 = FAIL, 2 = GAP (incomplete coverage). See references/verification.md.
 root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "SDM-VERIFY: FAIL — not a git repository"; exit 1; }
 cd "$root" || exit 1
 SKILL=.agents/skills/sdm; LOG=$(mktemp -d "${TMPDIR:-/tmp}/sdm-verify.XXXXXX") || exit 1
-checks=(); rows=(); warns=(); kinds=" "; fail=0
+checks=(); rows=(); warns=(); kinds=" "; fail=0; gap=0
 
 # Pin the candidate before preflight. Checks may share a checkout with another session.
 sha=$(git rev-parse --verify 'HEAD^{commit}') || { echo "SDM-VERIFY: FAIL — no candidate commit"; exit 1; }
 branch=$(git symbolic-ref -q HEAD || echo detached)
-candidate_status() {
-  bash "$SKILL/scripts/check-index.sh" || return 1
-  # Override repository ignore settings. Only CI may leave untracked setup outputs.
-  if [ -n "${CI:-}" ]; then
-    git --no-optional-locks status --porcelain --untracked-files=no --ignore-submodules=untracked
-  else
-    git --no-optional-locks status --porcelain --untracked-files=normal --ignore-submodules=none
-  fi
+inspect_candidate() {
+  coverage=$(bash "$SKILL/scripts/check-index.sh") || return 1
+  local flags=(--untracked-files=normal --ignore-submodules=none)
+  [ -z "${CI:-}" ] || flags=(--untracked-files=no --ignore-submodules=untracked)
+  changes=$(git --no-optional-locks status --porcelain "${flags[@]}")
 }
 
 # 1 · Gate: require a clean candidate. CI does not need a work branch or local hooks.
 if [ -z "${CI:-}" ]; then
   bash "$SKILL/scripts/preflight.sh" >"$LOG/preflight.txt" 2>&1 || { cat "$LOG/preflight.txt"; echo "SDM-VERIFY: FAIL — preflight not OK"; exit 1; }
 fi
-changes=$(candidate_status) || { echo "SDM-VERIFY: FAIL — cannot inspect working tree"; exit 1; }
+inspect_candidate || { echo "SDM-VERIFY: FAIL — cannot inspect working tree"; exit 1; }
+initial_coverage=$coverage
+if [ "$coverage" = sparse ]; then
+  gap=1; warns+=("sparse checkout — results cover visible paths only")
+fi
 if [ -n "$changes" ]; then
   printf '%s\n' "$changes" | head -n 20
   echo "SDM-VERIFY: FAIL — uncommitted changes; isolate the candidate and preserve unrelated work"
@@ -40,12 +41,18 @@ if [ -n "$base" ]; then
 elif [ -z "${CI:-}" ] && base=$(bash "$SKILL/scripts/review-target.sh" --base-ref); then
   mb=$(git merge-base "$sha" "$base") || { echo "SDM-VERIFY: FAIL — no shared history with $base"; exit 1; }
 fi
+if [[ $branch == refs/heads/small/* && -z ${CI:-} ]] &&
+   { [ -z "$mb" ] || git diff --quiet "$mb" "$sha"; }; then
+  echo "SDM-VERIFY: FAIL — no candidate change on this small branch"
+  exit 1
+fi
 
-# 2 · Discover checks. A root Makefile defining test/lint/build wins; otherwise every detected stack contributes.
+# 2 · A project test target owns the suite. Fall back to discovery if absent.
 add() { checks+=("$1|$2"); }
-if [ -f Makefile ] && grep -Eq '^(test|lint|build)[[:space:]]*:' Makefile; then
+if [ -f Makefile ]; then
   for t in test lint build; do grep -Eq "^$t[[:space:]]*:" Makefile && add $t "make $t"; done
-else
+fi
+if [[ ${checks[0]:-} != "test|make test" ]]; then
   # An explicit Shell suite owns its individual tests. Never sweep arbitrary product scripts.
   shell_suite=""
   for entry in tests/run.sh test/run.sh scripts/test.sh test.sh; do
@@ -110,11 +117,6 @@ else
     break
   done
 fi
-printf '%s\n' "${checks[@]}" | grep -q '^test|' || {
-  echo "SDM-VERIFY: FAIL — no supported test entry point was discovered."
-  echo "Check this project's instructions and CI; expose existing checks through a root Makefile test target. Bootstrap only if no tests exist."
-  exit 1; }
-
 # 3 · Run each check non-interactively (CI=true, no stdin) and keep the logs.
 i=0
 for c in "${checks[@]}"; do
@@ -123,6 +125,9 @@ for c in "${checks[@]}"; do
   rows+=("$(printf '  %-4s  %-5s  %s  (%ss)' $st $kind "$cmd" $((SECONDS-t0)))")
   [ $st = PASS ] || { echo "---- FAILED: $cmd (last 40 lines; full log: $LOG/$i-$kind.log)"; tail -n 40 "$LOG/$i-$kind.log"; }
 done
+if [[ $kinds != *" test "* ]]; then
+  gap=1; warns+=("no supported test entry point — check project instructions and CI")
+fi
 
 # 4 · Diff scan: referee changes, weakened tests, size.
 if [ -n "$mb" ]; then
@@ -148,14 +153,16 @@ fi
 if [ "$(git symbolic-ref -q HEAD || echo detached)" != "$branch" ]; then
   fail=1; warns+=("branch changed during verification — recheck the intended candidate")
 fi
-if ! changes=$(candidate_status) || [ -n "$changes" ]; then
+if ! inspect_candidate || [ -n "$changes" ] || [ "$coverage" != "$initial_coverage" ]; then
   fail=1; warns+=("working tree changed or could not be inspected — check git status and re-run on a clean candidate")
 elif [ -n "${CI:-}" ] && [ -n "$mb" ] && [ -n "$(git ls-files --others --exclude-standard | head -n 1)" ]; then
   warns+=("untracked files present in CI — check setup and generated outputs")
 fi
 
 # 5 · Evidence — paste this block into the 验收包.
-res=PASS; [ $fail = 0 ] || res=FAIL
+res=PASS; rc=0
+if [ "$fail" = 1 ]; then res=FAIL; rc=1
+elif [ "$gap" = 1 ]; then res=GAP; rc=2; fi
 echo "===== SDM VERIFY EVIDENCE ====="
 echo "Result:  $res"
 echo "Commit:  $sha on ${branch#refs/heads/} · $(date '+%Y-%m-%d %H:%M %z')"
@@ -164,10 +171,10 @@ if [ -n "$mb" ]; then
 else
   echo "Diff scan: NOT RUN (no comparison base; provide SDM_BASE_SHA with both histories available)"
 fi
-echo "Checks:"; printf '%s\n' "${rows[@]}"
+echo "Checks:"; [ "${#rows[@]}" = 0 ] || printf '%s\n' "${rows[@]}"
 for k in test lint build; do case $kinds in *" $k "*) ;; *) printf '  %-4s  %-5s  %s\n' "--" $k "not configured" ;; esac; done
-[ ${#warns[@]} -gt 0 ] && { echo "Warnings (explain each in the 验收包 under 风险与注意):"; printf '  ! %s\n' "${warns[@]}"; }
+[ ${#warns[@]} -gt 0 ] && { echo "Warnings:"; printf '  ! %s\n' "${warns[@]}"; }
 echo "Logs:    $LOG"
 echo "==============================="
 echo "SDM-VERIFY: $res"
-exit $fail
+exit "$rc"

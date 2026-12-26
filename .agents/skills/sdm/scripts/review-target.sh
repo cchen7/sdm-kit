@@ -28,24 +28,29 @@ display_name() {
 }
 
 plan_for() {
-  local ref=$1 sha=$2 mb=$3 clean id p
-  clean=${ref#refs/heads/}
-  clean=${clean#refs/remotes/}
+  local sha=$2 mb=$3 clean p
+  clean=$(display_name "$1")
   clean=${clean#origin/}
   if [[ $clean == */* ]]; then
-    id=${clean#*/}
-    p="docs/work/$id/plan.md"
-    if git cat-file -e "$sha:$p" 2>/dev/null; then printf '%s\n' "$p"; fi
+    p="docs/work/${clean#*/}/plan.md"
+    if git cat-file -e "$sha:$p" 2>/dev/null; then printf '%s\n' "$p"
+    elif [[ $clean =~ ^small/[a-z0-9][a-z0-9._-]*$ && $sha != "$mb" ]]; then echo @commit
+    fi
     return 0
   fi
   p=$(git diff --no-ext-diff --no-textconv --name-only --diff-filter=AM "$mb" "$sha" -- 'docs/work/*/plan.md')
-  if [ "$(printf '%s\n' "$p" | sed '/^$/d' | wc -l | tr -d ' ')" = 1 ]; then
+  if [[ -n $p && $p != *$'\n'* ]]; then
     printf '%s\n' "$p"
+  elif [ -z "$p" ] && [ "$sha" != "$mb" ] &&
+       git for-each-ref --points-at="$sha" --format='%(refname)' refs/heads/small/ refs/remotes/origin/small/ |
+       grep -E '^refs/(heads|remotes/origin)/small/[a-z0-9][a-z0-9._-]*$' >/dev/null; then
+    echo @commit
   fi
 }
 
 title_for() {
   local sha=$1 p=$2
+  if [ "$p" = @commit ]; then git log -1 --format=%s "$sha"; return; fi
   [ -n "$p" ] && git cat-file -e "$sha:$p" 2>/dev/null || return 0
   git cat-file blob "$sha:$p" | sed -n '1s/^#[[:space:]]*//; 1p'
 }
@@ -67,24 +72,15 @@ if [ "$#" -eq 1 ]; then
   else
     echo "SDM review: unknown branch or commit: $1" >&2; exit 1
   fi
-  branch=$(display_name "$ref")
-  sha=$(git rev-parse -q --verify --end-of-options "$ref^{commit}") || { echo "SDM review: unknown branch or commit: $branch" >&2; exit 1; }
-  mb=$(git merge-base "$base_tip" "$sha") || { echo "SDM review: no shared history between $base_ref and $branch" >&2; exit 1; }
 else
   candidates=()
-  while IFS= read -r b; do
-    [ -n "$b" ] || continue
-    case $b in refs/heads/main|refs/heads/master) continue ;; esac
-    git merge-base --is-ancestor "$b" "$base_tip" 2>/dev/null || candidates+=("$b")
-  done < <(git for-each-ref --sort=-committerdate --format='%(refname)' refs/heads)
-
-  if [ "${#candidates[@]}" -eq 0 ]; then
+  for prefix in refs/heads refs/remotes/origin; do
     while IFS= read -r b; do
-      [ -n "$b" ] || continue
-      case $b in refs/remotes/origin/HEAD|refs/remotes/origin/main|refs/remotes/origin/master) continue ;; esac
-      git merge-base --is-ancestor "$b" "$base_tip" 2>/dev/null || candidates+=("$b")
-    done < <(git for-each-ref --sort=-committerdate --format='%(refname)' refs/remotes/origin)
-  fi
+      case $b in "$prefix/main"|"$prefix/master"|"$prefix/HEAD") continue ;; esac
+      candidates+=("$b")
+    done < <(git for-each-ref --no-merged="$base_tip" --sort=-committerdate --format='%(refname)' "$prefix")
+    [ "${#candidates[@]}" -eq 0 ] || break
+  done
 
   if [ "${#candidates[@]}" -eq 0 ]; then
     echo "SDM review: no unmerged work branch found (base: $base_ref). Pass a branch or commit explicitly." >&2
@@ -103,13 +99,13 @@ else
     exit 1
   fi
   ref=${candidates[0]}
-  branch=$(display_name "$ref")
-  sha=$(git rev-parse --verify "$ref^{commit}")
-  mb=$(git merge-base "$base_tip" "$sha")
 fi
 
+branch=$(display_name "$ref")
+sha=$(git rev-parse -q --verify --end-of-options "$ref^{commit}") || { echo "SDM review: unknown branch or commit: $branch" >&2; exit 1; }
+mb=$(git merge-base "$base_tip" "$sha") || { echo "SDM review: no shared history between $base_ref and $branch" >&2; exit 1; }
 plan=$(plan_for "$branch" "$sha" "$mb")
-if [ -z "$plan" ] || [ "$(git cat-file -t "$sha:$plan" 2>/dev/null)" != blob ]; then
+if [ "$plan" != @commit ] && { [ -z "$plan" ] || [ "$(git cat-file -t "$sha:$plan" 2>/dev/null)" != blob ]; }; then
   echo "SDM review: no unambiguous committed plan for $branch at $sha. Check docs/work/<id>/plan.md." >&2
   exit 1
 fi

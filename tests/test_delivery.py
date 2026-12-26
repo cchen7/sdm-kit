@@ -167,6 +167,22 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(self.cmd("git", "rev-parse", "HEAD").strip(), sha)
         self.assertTrue((self.root / "AGENTS.md").read_text().endswith("changed\n"))
 
+    def test_index_flags_cannot_hide_changes_from_verification(self):
+        script = str(SKILL / "scripts/verify.sh")
+        self.commit_candidate("git update-index --assume-unchanged AGENTS.md\necho changed >> AGENTS.md\n")
+        out = self.cmd("bash", script, ok=False)
+        self.assertIn("PASS  test", out)
+        self.assertIn("assume-unchanged", out)
+        self.assertIn("SDM-VERIFY: FAIL", out)
+        self.assertEqual(self.cmd("git", "status", "--porcelain"), "")
+        before = (self.root / "AGENTS.md").read_bytes()
+        self.assertIn("assume-unchanged", self.verify(ok=False))
+        self.assertTrue(self.cmd("git", "ls-files", "-v", "AGENTS.md").startswith("h "))
+        self.cmd("git", "update-index", "--no-assume-unchanged", "AGENTS.md")
+        self.cmd("git", "update-index", "--skip-worktree", "AGENTS.md")
+        self.assertIn("skip-worktree", self.cmd("bash", script, ok=False))
+        self.assertEqual((self.root / "AGENTS.md").read_bytes(), before)
+
     def test_verification_rejects_commit_drift_even_in_ci(self):
         sha = self.commit_candidate("git -c commit.gpgsign=false commit -qm concurrent --allow-empty\n")
         evidence = self.verify(ok=False, SDM_BASE_SHA=self.base)

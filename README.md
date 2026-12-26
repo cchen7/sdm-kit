@@ -39,7 +39,7 @@ bash ~/sdm-kit/install.sh ~/code/my-app
 
 在开发窗口输入 `评审`，支持隔离的 CLI 会使用全新上下文的 `sdm-reviewer`。也可以在同一项目的第二个终端输入 `评审` 或 `评审 <分支>`，直接读取 Git 中的版本，不切换开发者的分支。当前工具无法隔离时，使用独立新会话。
 
-Codex 角色请求只读文件系统。Claude Code 和 Copilot CLI 的共享角色保留读取文件和运行 Git 命令所需的 Bash。Bash 本身有写入能力，要求强制只读时还需使用受限环境。工具权限、模型和是否能派发子代理由当前客户端决定。详见[客户端与 Git 操作](.agents/skills/sdm/references/git-lifecycle.md)。
+评审员按指令只读检查。Codex 0.180.0 启动的子代理可能沿用开发会话的写权限，即使角色文件请求了只读。Claude Code 和 Copilot CLI 的共享角色也保留了运行 Git 命令所需的 Bash。需要系统强制只读时，在只读环境中单独启动评审会话。详见[客户端与 Git 操作](.agents/skills/sdm/references/git-lifecycle.md)。
 
 ## 安装和升级范围
 

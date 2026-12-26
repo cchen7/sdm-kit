@@ -6,20 +6,23 @@ cd "$root" || exit 1
 SKILL=.agents/skills/sdm; rc=0; warns=""
 warn() { warns="$warns  ! $1"$'\n'; }
 same() { [ -f "$1" ] && [ "$(git hash-object --no-filters "$1")" = "$(git hash-object --no-filters "$2")" ]; }   # portable cmp
-base=""; for b in main master origin/main origin/master; do git rev-parse -q --verify "$b^{commit}" >/dev/null && { base=$b; break; }; done
+base=$(bash "$SKILL/scripts/base-ref.sh")
 br=$(git symbolic-ref -q --short HEAD) || br="(detached)"
-dirty=$(git status --porcelain | wc -l | tr -d ' ')
+head=$(git rev-parse -q --verify HEAD) || head="(unborn)"
+changes=$(git --no-optional-locks status --porcelain --untracked-files=normal) || exit 1
+dirty=$(printf '%s' "$changes" | grep -c .)
+[ "$dirty" = 0 ] || warn "Inspect staged, unstaged and untracked files; preserve work outside this task."
 hooks=$(git rev-parse --git-path hooks)
 for h in pre-commit pre-push; do
-  same "$hooks/$h" "$SKILL/hooks/guard.sh" || { rc=1; warn "guard hook '$h' missing or modified → bash $SKILL/scripts/setup.sh"; }
+  [ -x "$hooks/$h" ] && same "$hooks/$h" "$SKILL/hooks/guard.sh" || { rc=1; warn "guard hook '$h' missing, disabled or modified → bash $SKILL/scripts/setup.sh"; }
 done
 [ -z "$(git ls-files | grep -vE '^(AGENTS\.md|CLAUDE\.md|\.gitignore|\.agents/|\.claude/|\.codex/|\.github/|docs/)' | head -n 1)" ] &&
   warn "no product code yet → the first work item is chore/bootstrap (SKILL.md step 0)"
 re='^(feature|fix|chore|refactor|docs)/[a-z0-9][a-z0-9._-]*$'
 case $br in
   main|master)
-    rc=1; phase=PLAN; next="Send the PM a 需求回执; after \"开工\": git switch -c <type>/<id>"
-    [ "$dirty" != 0 ] && next="Uncommitted changes on $br: move them to a work branch now (git switch -c <type>/<id> takes them along). Never commit on $br." ;;
+    rc=1; phase=PLAN; next="Confirm scope in a 需求回执; once authorized, git switch -c <type>/<id>"
+    [ "$dirty" != 0 ] && next="Check ownership before switching branches. Never commit on $br." ;;
   "(detached)")
     rc=1; phase="-"; next="git switch <work-branch>   (review sessions don't need preflight)" ;;
   *)
@@ -27,7 +30,7 @@ case $br in
     [[ $br =~ $re ]] || warn "branch name should be <type>/<id> (type: feature|fix|chore|refactor|docs)"
     if git cat-file -e "HEAD:$plan" 2>/dev/null; then
       phase=IMPLEMENT; title=$(git show "HEAD:$plan" | head -n 1)
-      next=$(git log -1 --format=%B | grep -m1 '^Next:')
+      next=$(git log -1 --format=%B | sed -n 's/^Next:[[:space:]]*//p' | head -n 1)
       [ -z "$next" ] && next="Implement within plan.md; commit checkpoints; when done run verify.sh"
       if [ -n "$base" ]; then
         ahead=$(git rev-list --count "$base..HEAD"); behind=$(git rev-list --count "HEAD..$base")
@@ -39,6 +42,7 @@ case $br in
 esac
 echo "SDM preflight"
 echo "  Branch:  $br${base:+   (base: $base)}"
+echo "  Commit:  $head"
 [ -n "${plan:-}" ] && echo "  Plan:    $plan${title:+   — $title}"
 echo "  Tree:    $([ "$dirty" = 0 ] && echo clean || echo "$dirty uncommitted change(s)")${ahead:+   · $ahead commit(s) on this branch}"
 echo "  Phase:   $phase"

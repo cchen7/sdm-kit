@@ -49,6 +49,84 @@ class DeliveryTests(unittest.TestCase):
         path.chmod(mode)
         return path
 
+    def commit_candidate(self, test="exit 0\n"):
+        self.write("docs/work/example/plan.md", "# Example\n")
+        self.write("test.sh", "#!/bin/sh\n" + test, 0o755)
+        self.cmd("git", "add", ".")
+        self.cmd("git", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture", "-m", "Next: check export")
+        return self.cmd("git", "rev-parse", "HEAD").strip()
+
+    def test_preflight_resume_preserves_unrelated_work_and_checks_guards(self):
+        script = str(SKILL / "scripts/preflight.sh")
+        sha = self.commit_candidate()
+        self.write("notes", "local edits\n")
+        self.cmd("git", "add", "notes")
+        staged = self.cmd("git", "diff", "--cached")
+        out = self.cmd("bash", script)
+        self.assertIn(sha, out)
+        self.assertIn("Next:    check export", out)
+        self.assertIn("preserve", out)
+        self.assertEqual(self.cmd("git", "diff", "--cached"), staged)
+        (self.root / ".git/hooks/pre-commit").chmod(0o644)
+        self.assertIn("guard hook 'pre-commit'", self.cmd("bash", script, ok=False))
+
+    def test_local_verification_and_review_identify_the_same_candidate(self):
+        # A second session fetched an upstream change, but local main is still behind.
+        self.cmd("git", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "upstream")
+        upstream = self.cmd("git", "rev-parse", "HEAD").strip()
+        self.cmd("git", "update-ref", "refs/remotes/origin/main", upstream)
+        sha = self.commit_candidate()
+        preflight = self.cmd("bash", str(SKILL / "scripts/preflight.sh"))
+        evidence = self.cmd("bash", str(SKILL / "scripts/verify.sh"))
+        target = self.cmd("bash", str(SKILL / "scripts/review-target.sh"))
+        self.assertIn("(base: origin/main)", preflight)
+        self.assertIn(f"Commit:  {sha} on feature/example", evidence)
+        self.assertIn(f"Diff scan: compared {upstream}..{sha}", evidence)
+        self.assertIn(f"SHA={sha}\n", target)
+        self.assertIn(f"BASE={upstream}\n", target)
+        self.assertIn("SDM-VERIFY: PASS", evidence)
+
+    def test_local_verification_rejects_untracked_output_and_ci_rejects_tracked_changes(self):
+        self.commit_candidate("echo run > receipt\n")
+        script = str(SKILL / "scripts/verify.sh")
+        self.assertIn("working tree changed", self.cmd("bash", script, ok=False))
+        self.assertIn("uncommitted changes", self.cmd("bash", script, ok=False))
+        self.assertIn("SDM-VERIFY: PASS", self.verify())
+        self.write("AGENTS.md", "local edits\n")
+        self.assertIn("uncommitted changes", self.verify(ok=False))
+
+    def test_review_does_not_invent_a_missing_plan(self):
+        self.cmd("git", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "no plan")
+        self.write("docs/work/example/plan.md", "# Uncommitted\n")
+        out = self.cmd("bash", str(SKILL / "scripts/review-target.sh"), ok=False)
+        self.assertIn("committed plan", out)
+        self.assertNotIn("SHA=", out)
+
+    def test_local_verification_rejects_worktree_edits_during_checks(self):
+        sha = self.commit_candidate("echo changed >> AGENTS.md\n")
+        evidence = self.cmd("bash", str(SKILL / "scripts/verify.sh"), ok=False)
+        self.assertIn("PASS  test", evidence)
+        self.assertIn("working tree", evidence)
+        self.assertIn("SDM-VERIFY: FAIL", evidence)
+        self.assertEqual(self.cmd("git", "rev-parse", "HEAD").strip(), sha)
+        self.assertTrue((self.root / "AGENTS.md").read_text().endswith("changed\n"))
+
+    def test_verification_rejects_commit_drift_even_in_ci(self):
+        sha = self.commit_candidate("git -c commit.gpgsign=false commit -qm concurrent --allow-empty\n")
+        evidence = self.verify(ok=False, SDM_BASE_SHA=self.base)
+        self.assertNotEqual(self.cmd("git", "rev-parse", "HEAD").strip(), sha)
+        self.assertIn(f"Commit:  {sha} on feature/example", evidence)
+        self.assertIn(f"Diff scan: compared {self.base}..{sha}", evidence)
+        self.assertIn("HEAD changed", evidence)
+        self.assertIn("SDM-VERIFY: FAIL", evidence)
+
+    def test_verification_rejects_branch_switch_at_same_commit(self):
+        sha = self.commit_candidate("git switch -qc feature/other\n")
+        evidence = self.cmd("bash", str(SKILL / "scripts/verify.sh"), ok=False)
+        self.assertEqual(self.cmd("git", "rev-parse", "HEAD").strip(), sha)
+        self.assertIn("branch changed", evidence)
+        self.assertIn("SDM-VERIFY: FAIL", evidence)
+
     def test_shell_suite_precedence_then_individual_scripts(self):
         self.write("tests/test_smoke test.sh", "#!/bin/sh\nexit 1\n", 0o755)
         self.write("scripts/test.sh", "#!/bin/sh\nprintf ran > receipt\n", 0o755)

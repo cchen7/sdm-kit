@@ -3,26 +3,36 @@
 # Usage: bash .agents/skills/sdm/scripts/verify.sh   Exit 0 = PASS.   Details: references/verification.md
 root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "SDM-VERIFY: FAIL — not a git repository"; exit 1; }
 cd "$root" || exit 1
-SKILL=.agents/skills/sdm; LOG=$(mktemp -d "${TMPDIR:-/tmp}/sdm-verify.XXXXXX")
+SKILL=.agents/skills/sdm; LOG=$(mktemp -d "${TMPDIR:-/tmp}/sdm-verify.XXXXXX") || exit 1
 checks=(); rows=(); warns=(); kinds=" "; fail=0
 
-# 1 · Gate (local only): preflight OK and a clean tree, so the evidence belongs to a commit.
+# Pin the candidate before preflight. Checks may share a checkout with another session.
+sha=$(git rev-parse --verify 'HEAD^{commit}') || { echo "SDM-VERIFY: FAIL — no candidate commit"; exit 1; }
+branch=$(git symbolic-ref -q --short HEAD || echo detached)
+untracked=normal
+[ -z "${CI:-}" ] || untracked=no  # CI setup may generate untracked dependencies.
+candidate_status() { git --no-optional-locks status --porcelain --untracked-files="$untracked"; }
+
+# 1 · Gate: require a clean candidate. CI does not need a work branch or local hooks.
 if [ -z "${CI:-}" ]; then
   bash "$SKILL/scripts/preflight.sh" >"$LOG/preflight.txt" 2>&1 || { cat "$LOG/preflight.txt"; echo "SDM-VERIFY: FAIL — preflight not OK"; exit 1; }
-  [ -z "$(git status --porcelain)" ] || { git status --short | head -n 20; echo "SDM-VERIFY: FAIL — uncommitted changes; commit first"; exit 1; }
+fi
+changes=$(candidate_status) || { echo "SDM-VERIFY: FAIL — cannot inspect working tree"; exit 1; }
+if [ -n "$changes" ]; then
+  printf '%s\n' "$changes" | head -n 20
+  echo "SDM-VERIFY: FAIL — uncommitted changes; isolate the candidate and preserve unrelated work"
+  exit 1
 fi
 
 # A requested comparison must be possible; a shallow/missing base is not a clean scan.
 base=${SDM_BASE_SHA:-}; mb=""
 if [ -n "$base" ]; then
-  if ! [[ $base =~ ^([[:xdigit:]]{40}|[[:xdigit:]]{64})$ ]] || ! mb=$(git merge-base HEAD "$base" 2>/dev/null); then
+  if ! [[ $base =~ ^([[:xdigit:]]{40}|[[:xdigit:]]{64})$ ]] || ! mb=$(git merge-base "$sha" "$base" 2>/dev/null); then
     echo "SDM-VERIFY: FAIL — SDM_BASE_SHA must be a full commit ID with available shared history." >&2
     exit 1
   fi
-elif [ -z "${CI:-}" ]; then
-  for b in main master origin/main origin/master; do
-    if mb=$(git merge-base HEAD "$b" 2>/dev/null); then base=$b; break; fi
-  done
+elif [ -z "${CI:-}" ] && base=$(bash "$SKILL/scripts/base-ref.sh"); then
+  mb=$(git merge-base "$sha" "$base") || { echo "SDM-VERIFY: FAIL — no shared history with $base"; exit 1; }
 fi
 
 # 2 · Discover checks. A root Makefile defining test/lint/build wins; otherwise every detected stack contributes.
@@ -110,29 +120,41 @@ done
 
 # 4 · Diff scan: referee changes, weakened tests, size.
 if [ -n "$mb" ]; then
-  [ -z "$(git status --porcelain)" ] || warns+=("checks created or changed files — keep build outputs in .gitignore: $(git status --porcelain | head -n 3 | tr '\n' ' ')")
-  f=$(git diff --name-only "$mb" HEAD | grep -E '^(AGENTS\.md|CLAUDE\.md|\.agents/|\.claude/|\.codex/|\.github/|Makefile$)|(^|/)(\.eslintrc[^/]*|eslint\.config\.[^/]*|ruff\.toml|pytest\.ini|tox\.ini|setup\.cfg|tsconfig[^/]*\.json|\.golangci[^/]*)$' | head -n 8 | tr '\n' ' ')
+  f=$(git diff --name-only "$mb" "$sha" | grep -E '^(AGENTS\.md|CLAUDE\.md|\.agents/|\.claude/|\.codex/|\.github/|Makefile$)|(^|/)(\.eslintrc[^/]*|eslint\.config\.[^/]*|ruff\.toml|pytest\.ini|tox\.ini|setup\.cfg|tsconfig[^/]*\.json|\.golangci[^/]*)$' | head -n 8 | tr '\n' ' ')
   [ -n "$f" ] && warns+=("referee/check config changed: $f")
-  git diff "$mb" HEAD -- package.json | grep -Eq '^[-+][[:space:]]*"(test|lint|typecheck|build)"[[:space:]]*:' && warns+=("package.json check scripts changed")
-  f=$(git diff --name-only --diff-filter=D "$mb" HEAD | grep -E '(^|/)(tests?|__tests__|spec)/|[._-](test|spec)\.[A-Za-z]+$|_test\.go$|(^|/)test_[^/]*\.py$' | head -n 5 | tr '\n' ' ')
+  git diff "$mb" "$sha" -- package.json | grep -Eq '^[-+][[:space:]]*"(test|lint|typecheck|build)"[[:space:]]*:' && warns+=("package.json check scripts changed")
+  f=$(git diff --name-only --diff-filter=D "$mb" "$sha" | grep -E '(^|/)(tests?|__tests__|spec)/|[._-](test|spec)\.[A-Za-z]+$|_test\.go$|(^|/)test_[^/]*\.py$' | head -n 5 | tr '\n' ' ')
   [ -n "$f" ] && warns+=("test files deleted: $f")
-  added=$(git diff -U0 "$mb" HEAD -- . ':(exclude).agents' ':(exclude).claude' ':(exclude).codex' | grep -E '^\+([^+]|$)')
+  added=$(git diff -U0 "$mb" "$sha" -- . ':(exclude).agents' ':(exclude).claude' ':(exclude).codex' | grep -E '^\+([^+]|$)')
   n=$(printf '%s\n' "$added" | grep -cE '\.(skip|only)\(|(^|[^A-Za-z0-9_])x(it|describe|test)\(|@pytest\.mark\.(skip|xfail)|pytest\.skip\(|@unittest\.skip|t\.Skip\(|#\[ignore\]')
   [ "$n" -gt 0 ] && warns+=("$n added test skip/only/xfail marker(s)")
   n=$(printf '%s\n' "$added" | grep -cE 'eslint-disable|@ts-(ignore|nocheck|expect-error)|#[[:space:]]*noqa|#[[:space:]]*type:[[:space:]]*ignore|pragma: no cover|#\[allow\(|//[[:space:]]*nolint')
   [ "$n" -gt 0 ] && warns+=("$n added lint/type suppression(s)")
-  set -- $(git diff --numstat "$mb" HEAD -- . ':(exclude)*.lock' ':(exclude)*-lock.*' ':(exclude)*.lockb' ':(exclude)*go.sum' | awk '{a+=$1; d+=$2; n++} END {print n+0, a+0, d+0}')
-  size="$(git rev-list --count "$mb..HEAD") commit(s), $1 file(s), +$2/-$3 lines (lockfiles excluded)"
+  set -- $(git diff --numstat "$mb" "$sha" -- . ':(exclude)*.lock' ':(exclude)*-lock.*' ':(exclude)*.lockb' ':(exclude)*go.sum' | awk '{a+=$1; d+=$2; n++} END {print n+0, a+0, d+0}')
+  size="$(git rev-list --count "$mb..$sha") commit(s), $1 file(s), +$2/-$3 lines (lockfiles excluded)"
   { [ "$1" -gt 30 ] || [ $(($2+$3)) -gt 1000 ]; } && warns+=("large change — consider splitting the work item")
+fi
+
+# A passing command cannot vouch for a different commit, branch or changed checkout.
+if [ "$(git rev-parse --verify HEAD)" != "$sha" ]; then
+  fail=1; warns+=("HEAD changed during verification — verify the new candidate separately")
+fi
+if [ "$(git symbolic-ref -q --short HEAD || echo detached)" != "$branch" ]; then
+  fail=1; warns+=("branch changed during verification — recheck the intended candidate")
+fi
+if ! changes=$(candidate_status) || [ -n "$changes" ]; then
+  fail=1; warns+=("working tree changed or could not be inspected — check git status and re-run on a clean candidate")
+elif [ -n "${CI:-}" ] && [ -n "$mb" ] && [ -n "$(git ls-files --others --exclude-standard | head -n 1)" ]; then
+  warns+=("untracked files present in CI — check setup and generated outputs")
 fi
 
 # 5 · Evidence — paste this block into the 验收包.
 res=PASS; [ $fail = 0 ] || res=FAIL
 echo "===== SDM VERIFY EVIDENCE ====="
 echo "Result:  $res"
-echo "Commit:  $(git rev-parse --short HEAD) on $(git symbolic-ref -q --short HEAD || echo detached) · $(date '+%Y-%m-%d %H:%M %z')"
+echo "Commit:  $sha on $branch · $(date '+%Y-%m-%d %H:%M %z')"
 if [ -n "$mb" ]; then
-  echo "Diff scan: compared $mb..HEAD — $size"
+  echo "Diff scan: compared $mb..$sha — $size"
 else
   echo "Diff scan: NOT RUN (no comparison base; provide SDM_BASE_SHA with both histories available)"
 fi
